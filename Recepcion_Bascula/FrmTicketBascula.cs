@@ -22,7 +22,7 @@ namespace Recepcion_Bascula
         {
             InitializeComponent();
             string ruta = @"C:\SisGabWeb\fondo_formularios.jpg";
-            this.BackgroundImage = System.Drawing.Bitmap.FromFile(ruta);      
+            this.BackgroundImage = System.Drawing.Bitmap.FromFile(ruta);
             //DtFec.Format = DateTimePickerFormat.Custom;
             //DtFec.CustomFormat = "dd/MM/yyyy HH:mm:ss";
         }
@@ -42,7 +42,7 @@ namespace Recepcion_Bascula
             CmbNombre.Items.Add("DIEGO");
             CmbNombre.Items.Add("ISAIAS");
             CmbNombre.Items.Add("ULISES");
-            BuscaPendiente("B","0");
+            BuscaPendiente("B", "0");
         }
 
         private void btnAlta_Click(object sender, EventArgs e)
@@ -112,24 +112,24 @@ namespace Recepcion_Bascula
             int Conse = Convert.ToInt32(LblConse.Text);
             if (Conse > 1 && Mtip == "E" && PbxSel.Image == null)
             {
-                MessageBox.Show("No se ha Seleccionado la Imagen del Eje","Aviso",MessageBoxButtons.OK,MessageBoxIcon.Stop);
+                MessageBox.Show("No se ha Seleccionado la Imagen del Eje", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Stop);
                 return;
             }
             if (Conse > 1)
                 if ((Mtip == "N") || (Mtip == "E" && LblConse.Text == "5"))
                 {
-                    if ((txttrans.Text.Trim().Length == 0 || txttrans.Text.Trim().Length == 0) || (TxtChofer.Text.Trim().Length == 0 || TxtRan.Text.Trim().Length == 0 || TxtProd.Text.Trim().Length == 0  && ChkCampo.Checked))
+                    if ((txttrans.Text.Trim().Length == 0 || txttrans.Text.Trim().Length == 0) || (TxtChofer.Text.Trim().Length == 0 || TxtRan.Text.Trim().Length == 0 || TxtProd.Text.Trim().Length == 0 && ChkCampo.Checked))
                     {
                         MessageBox.Show("Falta Llenar Algunos Campos de Información Verifique!!! ", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Stop);
                         return;
                     }
                 }
-            
+
             thisConeccion.Open();
             string mCam = (ChkCampo.Checked) ? "S" : "N";
             string Cadena = "Insert Into tb_mstr_Ticket_Bascula(id_ticket, tkt_Fecha, tkt_Hora, tkt_Conse, tkt_Peso, tkt_Tipo, tkt_Nombre, tkt_Placa, tkt_Transporte, tkt_totConse, tkt_Campo) " +
-                "Values ('" + txtticket.Text + "','" + DtFec.Value.ToShortDateString() + "','" + LblHora.Text + "','"+ LblConse.Text +"','" + Convert.ToInt32(LblHora.Text.Substring(0, 2)) * 100 + LblHora.Text.Substring(3, 2) + "','" + Mtip + "','" + CmbNombre.Text.Trim() +
-                "','" + TxtPla.Text.Trim() + "','" + txttrans.Text.Trim() + "','1','"+mCam +"')";
+                "Values ('" + txtticket.Text + "','" + DtFec.Value.ToShortDateString() + "','" + LblHora.Text + "','" + LblConse.Text + "','" + Convert.ToInt32(LblHora.Text.Substring(0, 2)) * 100 + LblHora.Text.Substring(3, 2) + "','" + Mtip + "','" + CmbNombre.Text.Trim() +
+                "','" + TxtPla.Text.Trim() + "','" + txttrans.Text.Trim() + "','1','" + mCam + "')";
             SqlCommand cmd = new SqlCommand(Cadena, thisConeccion);
             cmd.ExecuteNonQuery();
             if (Conse > 1)
@@ -139,8 +139,8 @@ namespace Recepcion_Bascula
                     Cadena = "Update tb_mstr_Ticket_Bascula set tkt_totConse = '2' Where id_ticket = '" + txtticket.Text + "'";
                     cmd = new SqlCommand(Cadena, thisConeccion);
                     cmd.ExecuteNonQuery();
-                    Cadena = "Update tb_mstr_Ticket_Bascula set tkt_transporte = '"+  txttrans.Text.Trim() +"', tkt_placa = '" + TxtPla.Text.Trim() + "', tkt_Chofer = '"+ TxtChofer.Text.Trim() + "'," +
-                        "tkt_Rancho = '"+ TxtRan.Text.Trim() +"', tkt_Producto = '"+ TxtProd.Text.Trim() +"' Where id_ticket = '" + txtticket.Text + "' and tkt_conse = '"+ LblConse.Text +"'";
+                    Cadena = "Update tb_mstr_Ticket_Bascula set tkt_transporte = '" + txttrans.Text.Trim() + "', tkt_placa = '" + TxtPla.Text.Trim() + "', tkt_Chofer = '" + TxtChofer.Text.Trim() + "'," +
+                        "tkt_Rancho = '" + TxtRan.Text.Trim() + "', tkt_Producto = '" + TxtProd.Text.Trim() + "' Where id_ticket = '" + txtticket.Text + "' and tkt_conse = '" + LblConse.Text + "'";
                     cmd = new SqlCommand(Cadena, thisConeccion);
                     cmd.ExecuteNonQuery();
                 }
@@ -150,8 +150,8 @@ namespace Recepcion_Bascula
             {
                 MessageBox.Show("Eje Grabado Correctamente!!!");
                 string mPe = Convert.ToInt32(LblHora.Text.Substring(0, 2)) * 100 + LblHora.Text.Substring(3, 2);
-                DGDatos.Rows.Add(DtFec.Value.ToShortDateString(), LblHora.Text, "0", mPe , "0", mPe);
-                string Cad = DtFec.Value.ToShortDateString() + " " + LblHora.Text + " Gross " + mPe;  
+                DGDatos.Rows.Add(DtFec.Value.ToShortDateString(), LblHora.Text, "0", mPe, "0", mPe);
+                string Cad = DtFec.Value.ToShortDateString() + " " + LblHora.Text + " Gross " + mPe;
                 LblConse.Text = (Conse + 1).ToString();
                 switch (Conse)
                 {
@@ -193,15 +193,15 @@ namespace Recepcion_Bascula
                 btnGuardar.Enabled = false;
                 btnCancel.Enabled = false;
                 btnAlta.Enabled = true;
-                BuscaPendiente("B","0");
+                BuscaPendiente("B", "0");
                 LbxTick.Enabled = true;
                 BtnImp.Enabled = false;
                 BtnTic.Enabled = false;
                 if ((Conse == 2 && Mtip == "N") || Conse == 5)
                     btnCancel_Click(sender, e);
             }
-            
-            
+
+
         }
 
         private void BuscaPendiente(string Op, String mTik)
@@ -210,7 +210,7 @@ namespace Recepcion_Bascula
             thisConeccion.Open();
             string Cadena = "SELECT * FROM TB_MSTR_TICKET_BASCULA WHERE TKT_TOTCONSE = 1 ORDER BY ID_TICKET, TKT_CONSE ";
             if (Op == "C") // Consultar x No de Ticket
-                Cadena = "SELECT * FROM TB_MSTR_TICKET_BASCULA WHERE ID_TICKET = '"+ mTik +"' ORDER BY ID_TICKET, TKT_CONSE ";
+                Cadena = "SELECT * FROM TB_MSTR_TICKET_BASCULA WHERE ID_TICKET = '" + mTik + "' ORDER BY ID_TICKET, TKT_CONSE ";
             SqlDataAdapter da = new SqlDataAdapter(Cadena, thisConeccion);
             DataSet ds = new DataSet();
             da.Fill(ds, "Info");
@@ -228,7 +228,7 @@ namespace Recepcion_Bascula
             }
             thisConeccion.Close();
         }
-        
+
         private void LbxTick_DoubleClick(object sender, EventArgs e)
         {
             Int32 Numero = 0;
@@ -237,7 +237,7 @@ namespace Recepcion_Bascula
                 MessageBox.Show("Seleccionar el Numero de Ticket", "Info", MessageBoxButtons.OK, MessageBoxIcon.Stop);
                 return;
             }
-            habilita(true,"C");
+            habilita(true, "C");
             LLenaInfo(Numero);
             btnCancel.Enabled = true;
             btnGuardar.Enabled = true;
@@ -265,7 +265,7 @@ namespace Recepcion_Bascula
             foreach (DataRow row in Ticket.Select("Id_Ticket = '" + Ticke.ToString() + "'"))
             {
                 decimal Pini = 0, PFin = 0;
-                int mCons = Convert.ToInt32(row["tkt_conse"]); 
+                int mCons = Convert.ToInt32(row["tkt_conse"]);
                 if (mCons == 1)
                 {
                     txtticket.Text = row["id_ticket"].ToString();
@@ -291,17 +291,17 @@ namespace Recepcion_Bascula
                         ChkCampo.Checked = true;
                     TxtChofer.Text = row["tkt_Chofer"].ToString().Trim();
                     TxtRan.Text = row["tkt_Rancho"].ToString().Trim();
-                    TxtProd.Text =  row["tkt_Producto"].ToString().Trim();
+                    TxtProd.Text = row["tkt_Producto"].ToString().Trim();
                 }
                 if (LblConse.Text != "C")
                     LblConse.Text = (Convert.ToInt32(row["tkt_conse"].ToString()) + 1).ToString();
-                
+
                 if (mtip == "N")
                     DGDatos.Rows.Add(row["TKT_FECHA"].ToString(), row["TKT_HORA"].ToString(), "0", row["tkt_peso"].ToString(), Pini, Convert.ToDecimal(row["tkt_peso"].ToString()) - Pini);
                 else
                 {
                     DGDatos.Rows.Add(row["TKT_FECHA"].ToString(), row["TKT_HORA"].ToString(), "0", row["tkt_peso"].ToString(), "0", Convert.ToDecimal(row["tkt_peso"].ToString()));
-                    
+
                     switch (mCons)
                     {
                         case 2:
@@ -369,7 +369,7 @@ namespace Recepcion_Bascula
                 CmbNombre.Enabled = !op;
                 ChkCampo.Enabled = !op;
             }
-            
+
         }
 
         private void PbxEje1_Click(object sender, EventArgs e)
@@ -448,7 +448,7 @@ namespace Recepcion_Bascula
             Decimal Tara = 0, Peso = 0;
             int pos = 0;
             string HI = "";
-            foreach (DataGridViewRow  row in DGDatos.Rows)
+            foreach (DataGridViewRow row in DGDatos.Rows)
             {
                 if (pos == 0)
                 {
@@ -486,13 +486,13 @@ namespace Recepcion_Bascula
             rec = new Point(10, 285);
             e.Graphics.DrawString("NOMBRE_______________________________________", fuente2, color, rec);
             rec = new Point(70, 285);
-            e.Graphics.DrawString(TxtChofer.Text.Trim() , fuente5, color, rec);
+            e.Graphics.DrawString(TxtChofer.Text.Trim(), fuente5, color, rec);
             rec = new Point(10, 310);
             e.Graphics.DrawString("RANCHO____________________________________", fuente2, color, rec);
             rec = new Point(70, 310);
             e.Graphics.DrawString(TxtRan.Text.Trim(), fuente5, color, rec);
             rec = new Point(10, 335);
-            e.Graphics.DrawString("PRODUCTO_____________________________________" , fuente2, color, rec);
+            e.Graphics.DrawString("PRODUCTO_____________________________________", fuente2, color, rec);
             rec = new Point(90, 335);
             e.Graphics.DrawString(TxtProd.Text.Trim(), fuente5, color, rec);
             rec = new Point(250, 355);
@@ -538,7 +538,7 @@ namespace Recepcion_Bascula
             e.Graphics.DrawString("PESO POR EJES", fuente, color, rec);
             e.Graphics.DrawRectangle(box, 5, 50, 300, 20);
             rec = new System.Drawing.Point(10, 55);
-            e.Graphics.DrawString("ELABORO: "+CmbNombre.Text.Trim(), fuente3, color, rec);
+            e.Graphics.DrawString("ELABORO: " + CmbNombre.Text.Trim(), fuente3, color, rec);
             rec = new System.Drawing.Point(190, 51);
             e.Graphics.DrawString("No. " + txtticket.Text, fuenteTic, color, rec);
             e.Graphics.DrawRectangle(box, 5, 90, 300, 70);
@@ -592,7 +592,7 @@ namespace Recepcion_Bascula
             e.Graphics.DrawString(TxtPla.Text, fuente3, color, rec);
             e.Graphics.DrawImage(PbxLogoMr.Image, 10, 440, 35, 35);
             e.Graphics.DrawImage(PbxLogoGab.Image, 220, 445, 70, 20);
-            e.Graphics.DrawImage(PbxQR.Image, 110, 435, 55, 55);  
+            e.Graphics.DrawImage(PbxQR.Image, 110, 435, 55, 55);
             //rec = new System.Drawing.Point(100, 440);
             //e.Graphics.DrawString("*"+txtticket.Text+"*", cod_bar, color, rec);
         }
@@ -695,8 +695,8 @@ namespace Recepcion_Bascula
             }
         }
 
-        
 
-        
+
+
     }
 }
