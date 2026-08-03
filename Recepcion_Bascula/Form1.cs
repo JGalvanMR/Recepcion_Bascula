@@ -169,7 +169,7 @@ namespace Recepcion_Bascula
         }
 
         //carga fletes que llegan a vigilancia
-        private void cargar_fletes_pendientes_vigilancia()
+        private void cargar_fletes_pendientes_vigilanciaLEGACY()
         {
             try
             {
@@ -191,6 +191,41 @@ namespace Recepcion_Bascula
             CBRegVig.SelectedIndex = -1;
 
             thisConnection.Close();
+        }
+        //carga fletes que llegan a vigilancia
+        private void cargar_fletes_pendientes_vigilancia()
+        {
+            // INICIO CORRECCIÓN: Cierre explícito antes de abrir
+            if (thisConnection.State == System.Data.ConnectionState.Open)
+                thisConnection.Close();
+            // FIN CORRECCIÓN
+
+            try
+            {
+                thisConnection.Open();
+            }
+            catch
+            {
+                thisConnection.Close();
+                thisConnection.Open();
+            }
+            SqlDataAdapter listadoBascula = new SqlDataAdapter("SELECT id_entrada, (CAST(id_entrada AS varchar(8)) +  '   ->  ' + RTRIM(Nombre) + '   Empresa:  ' + RTRIM(empresa) +  '  Gafete:  ' + CAST(gafete AS varchar(8))) as nomvig  FROM tb_mstr_registros_vigilancia WHERE filtro = 'B' AND registro_bascula is null and fecha_salida is null ORDER BY id_entrada ASC", thisConnection);
+
+            DataSet ds1 = new DataSet();
+            listadoBascula.Fill(ds1, "Bascula");
+
+            CBRegVig.DataSource = ds1.Tables[0];
+            CBRegVig.DisplayMember = "nomvig".Trim();
+            CBRegVig.ValueMember = "id_entrada".Trim();
+            CBRegVig.SelectedIndex = -1;
+
+            // INICIO CORRECCIÓN: Cierre en finally
+            try
+            {
+                thisConnection.Close();
+            }
+            catch { }
+            // FIN CORRECCIÓN
         }
 
         //habilitar o deshabilitar controles
@@ -218,7 +253,7 @@ namespace Recepcion_Bascula
         }
 
         //cargar linea de productos
-        private void cargar_linea()
+        private void cargar_lineaLEGACY()
         {
             try
             {
@@ -238,6 +273,39 @@ namespace Recepcion_Bascula
             catch (SqlException ex)
             {
                 thisConnection.Close();
+                MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+        }
+        //cargar linea de productos
+        private void cargar_linea()
+        {
+            // INICIO CORRECCIÓN: Cierre explícito antes de abrir
+            if (thisConnection.State == System.Data.ConnectionState.Open)
+                thisConnection.Close();
+            // FIN CORRECCIÓN
+
+            try
+            {
+                thisConnection.Open();
+
+                //carga la linea
+                cmnd1 = thisConnection.CreateCommand();
+                cmnd1.CommandText = "select lin_nombre from tb_cat_linea order by lin_NOMBRE";
+                reader1 = cmnd1.ExecuteReader();
+                while (reader1.Read())
+                {
+                    CBlinea.Items.Add(reader1.GetValue(0).ToString().Trim());
+                }
+                reader1.Close();
+                thisConnection.Close();
+            }
+            catch (SqlException ex)
+            {
+                // INICIO CORRECCIÓN: Asegurar cierre en error
+                if (thisConnection.State == System.Data.ConnectionState.Open)
+                    thisConnection.Close();
+                // FIN CORRECCIÓN
                 MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
@@ -620,7 +688,7 @@ namespace Recepcion_Bascula
         }
 
         //al dar doble click trae los datos del flete, los datos se encuentra en Internet
-        private void listBox1_DoubleClick(object sender, EventArgs e)
+        private void listBox1_DoubleClickLEGACY(object sender, EventArgs e)
         {
             cargar_unidades(2);
             consulta = "N";
@@ -831,8 +899,238 @@ namespace Recepcion_Bascula
                 return;
             }
         }
+        //al dar doble click trae los datos del flete, los datos se encuentra en Internet
+        private void listBox1_DoubleClick(object sender, EventArgs e)
+        {
+            cargar_unidades(2);
+            consulta = "N";
+            aux_opcion = "I";
+            DGV1.Columns["Column17"].Visible = false;
+            DGV1.Columns["vari"].Visible = true;
 
-        void CargarFlete()                      ///////////// Carga el Flete WEB ///////////////////////////
+            for (int i = 0; i < variedad.Count; i++)
+            {
+                Column17.Items.Add(variedad[i]);
+            }
+            for (int i = 0; i < unidades.Count; i++)
+            {
+                Columna06.Items.Add(unidades[i]);
+            }
+
+            if (CBmasFletes.Checked != true)
+            {
+                this.DGV1.Rows.Clear();
+            }
+            String cad;
+            cad = listBox1.SelectedItem.ToString().Trim();
+            CBlinea.SelectedIndex = -1;
+            CBProducto.SelectedIndex = -1;
+            txtprod_clave.Clear();
+
+            try
+            {
+                numero = Convert.ToInt32(cad);
+                numflete = cad.ToString().Trim();
+
+                if (CBmasFletes.Checked != true)
+                    txtregent.Text = numflete;
+                else
+                    txtregent.Text = txtregent.Text + ", " + numflete;
+
+                if (numflete.Trim() != "")
+                    btnimpticket.Enabled = true;
+            }
+            catch
+            {
+                MessageBox.Show("Seleccion incorrecta");
+                return;
+            }
+            cont++;
+            try
+            {
+                // INICIO CORRECCIÓN: Cierre explícito antes de abrir
+                if (mySqlConn.State == System.Data.ConnectionState.Open)
+                    mySqlConn.Close();
+                if (thisConnection.State == System.Data.ConnectionState.Open)
+                    thisConnection.Close();
+                // FIN CORRECCIÓN
+
+                mySqlConn.Open();
+                thisConnection.Open();
+                cmnd = mySqlConn.CreateCommand();
+                cmnd.CommandText = "select A.observacion, B.nom_transportista, C.nom_rancho, A.valor_operador, A.valor_transportista, A.id_rancho, A.id_proveedor from tb_mstr_flete A, tb_cat_transportistas B, tb_cat_rancho C where A.id_flete = " + numero + " and B.id_transportista = A.valor_transportista and C.id_rancho = A.id_rancho and C.id_proveedor = A.id_proveedor";
+                reader = cmnd.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (CBmasFletes.Checked != true)
+                    {
+                        txtobs.Text = reader.GetValue(0).ToString().Trim();
+                        txttrans.Text = reader.GetValue(1).ToString().Trim();
+                        txtrch.Text = reader.GetValue(5).ToString().Trim() + " - " + reader.GetValue(2).ToString().Trim();
+                        rch_clave = reader.GetValue(5).ToString().Trim();
+                        aux_chofer = reader.GetValue(3).ToString().Trim();
+                        aux_transporte = reader.GetValue(4).ToString().Trim();
+                    }
+                    else
+                    {
+                        txtobs.Text = txtobs.Text + ", " + reader.GetValue(0).ToString().Trim();
+                        txttrans.Text = txttrans.Text + ", " + reader.GetValue(1).ToString().Trim();
+                        txtrch.Text = txtrch.Text + ", " + reader.GetValue(2).ToString().Trim();
+                    }
+                    prov_clave = reader.GetValue(6).ToString().Trim();
+                    txtclaveprov.Text = prov_clave;
+                }
+                reader.Dispose();
+
+                cmnd = mySqlConn.CreateCommand();
+                cmnd.CommandText = "select nom_operador from tb_cat_operadores where id_transportista = '" + aux_transporte + "' and id_operador = '" + aux_chofer + "'";
+                reader = cmnd.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (CBmasFletes.Checked != true)
+                        txttrans.Text = txttrans.Text + ", " + reader.GetValue(0).ToString().Trim();
+                    else
+                        txttrans.Text = txttrans.Text + ", " + reader.GetValue(0).ToString().Trim();
+                }
+                reader.Dispose();
+
+                cmnd = mySqlConn.CreateCommand();
+                cmnd.CommandText = "select tipo_prod, cantidad, id_producto, id_linea, id_tabla, nom_tabla, num_tarimas, caj_tarimas, id_unidad, id_variedad, det_observa from tb_det_flete where id_flete = " + numero;
+                reader = cmnd.ExecuteReader();
+                while (reader.Read())
+                {
+                    id_unidad = reader.GetValue(8).ToString().Trim();
+                    for (int i = 0; i < clave_unidades.Count; i++)
+                    {
+                        if (id_unidad == clave_unidades[i].ToString().Trim())
+                        {
+                            nombre_unidad = unidades[i].ToString().Trim();
+                            break;
+                        }
+                    }
+
+                    id_variedad = reader.GetValue(9).ToString().Trim();
+                    tabl = reader.GetValue(4).ToString().Trim();
+                    tbl_nombre = reader.GetValue(5).ToString().Trim();
+                    DGV1.Rows.Add(reader.GetValue(2).ToString().Trim(), reader.GetValue(3).ToString().Trim(), "", reader.GetValue(1).ToString(), nombre_unidad, "0", "0", "0", reader.GetValue(4).ToString().Trim(), reader.GetValue(5).ToString().Trim(), reader.GetValue(6).ToString().Trim(), reader.GetValue(7).ToString().Trim(), "", "", id_variedad, reader.GetValue(10).ToString().Trim(), reader.GetValue(2).ToString().Trim(), numero, prov_clave, rch_clave);
+                }
+                reader.Dispose();
+
+                // Cerrar mySqlConn antes de usar thisConnection extensivamente
+                if (mySqlConn.State == System.Data.ConnectionState.Open)
+                    mySqlConn.Close();
+
+                cmnd1 = thisConnection.CreateCommand();
+                cmnd1.CommandText = "select prov_nombre from tb_cat_proveedor where prov_clave = '" + prov_clave + "'";
+                reader1 = cmnd1.ExecuteReader();
+                while (reader1.Read())
+                {
+                    CBProv.SelectedItem = reader1.GetValue(0).ToString();
+                }
+                reader1.Dispose();
+
+                for (int i = 0; i < DGV1.Rows.Count; i++)
+                {
+                    if (Convert.ToString(DGV1.Rows[i].Cells[0].Value).Length > 5)
+                        DGV1.Rows[i].Cells[12].Value = "PT";
+
+                    if (Convert.ToString(DGV1.Rows[i].Cells[0].Value).Length <= 5)
+                        DGV1.Rows[i].Cells[12].Value = "MP";
+
+                    cmnd1 = thisConnection.CreateCommand();
+                    cmnd1.CommandText = "select lin_clave, prod_nombre from tb_cat_producto where prod_clave = '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "'";
+                    reader1 = cmnd1.ExecuteReader();
+                    while (reader1.Read())
+                    {
+                        DGV1.Rows[i].Cells[1].Value = reader1.GetValue(0).ToString().Trim();
+                        DGV1.Rows[i].Cells[2].Value = reader1.GetValue(1).ToString().Trim();
+                    }
+
+                    if (reader1.HasRows == false)
+                    {
+                        // INICIO CORRECCIÓN: Cerrar thisConnection antes de abrir mySqlConn
+                        if (thisConnection.State == System.Data.ConnectionState.Open)
+                            thisConnection.Close();
+                        // FIN CORRECCIÓN
+
+                        // Asegurar mySqlConn abierto
+                        if (mySqlConn.State == System.Data.ConnectionState.Closed)
+                            mySqlConn.Open();
+
+                        cmnd = mySqlConn.CreateCommand();
+                        if (Convert.ToString(DGV1.Rows[i].Cells[1].Value).Length <= 5)
+                            cmnd.CommandText = "select A.id_producto, A.descripcion, A.id_linea from tb_cat_producto A where A.id_linea_ofc = '" + Convert.ToString(DGV1.Rows[i].Cells[1].Value) + "' and tipo ='MP' limit 1";
+                        else
+                            cmnd.CommandText = "select A.id_producto, A.descripcion, A.id_linea from tb_cat_producto A where A.id_linea = '" + Convert.ToString(DGV1.Rows[i].Cells[1].Value) + "' and A.id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "' AND tipo ='PT'";
+
+                        reader = cmnd.ExecuteReader();
+                        while (reader.Read())
+                        {
+                            DGV1.Rows[i].Cells[0].Value = reader.GetValue(0).ToString().Trim();
+                            DGV1.Rows[i].Cells[2].Value = reader.GetValue(1).ToString().Trim();
+                            DGV1.Rows[i].Cells[1].Value = reader.GetValue(2).ToString().Trim();
+                        }
+                        reader.Dispose();
+
+                        // Cerrar mySqlConn y reabrir thisConnection
+                        if (mySqlConn.State == System.Data.ConnectionState.Open)
+                            mySqlConn.Close();
+                        if (thisConnection.State == System.Data.ConnectionState.Closed)
+                            thisConnection.Open();
+                    }
+                    reader1.Dispose();
+
+                    cmnd1 = thisConnection.CreateCommand();
+                    cmnd1.CommandText = "select vari_nombre from tb_cat_variedad where vari_clave = '" + Convert.ToString(DGV1.Rows[i].Cells[14].Value) + "' and lin_clave = '" + Convert.ToString(DGV1.Rows[i].Cells[1].Value) + "'";
+                    reader1 = cmnd1.ExecuteReader();
+                    while (reader1.Read())
+                    {
+                        DGV1.Rows[i].Cells[14].Value = reader1.GetValue(0).ToString().Trim();
+                    }
+                    reader1.Dispose();
+
+                    cmnd1 = thisConnection.CreateCommand();
+                    cmnd1.CommandText = "select prod_presentacion, lin_clave, prod_nombre from tb_cat_producto where prod_clave = '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "'";
+                    reader1 = cmnd1.ExecuteReader();
+                    while (reader1.Read())
+                    {
+                        cmnd11 = thisConnection.CreateCommand();
+                        cmnd11.CommandText = "select env_nombre from tb_cat_envases where env_clave = '" + reader1.GetValue(0).ToString().Trim() + "'";
+                        reader11 = cmnd11.ExecuteReader();
+                        while (reader11.Read())
+                        {
+                            DGV1.Rows[i].Cells[4].Value = reader11.GetValue(0).ToString().Trim();
+                        }
+                        reader11.Dispose();
+                        DGV1.Rows[i].Cells[1].Value = reader1.GetValue(1).ToString().Trim();
+                        DGV1.Rows[i].Cells[2].Value = reader1.GetValue(2).ToString().Trim();
+                    }
+                    reader1.Dispose();
+                }//for
+
+                thisConnection.Close();
+                mySqlConn.Close();
+                btnGuardar.Enabled = true;
+                btnAlta.Enabled = false;
+                btnConsulta.Enabled = false;
+                lbindrev.Visible = true;
+                lbIndError.Visible = true;
+                CBIndRev.Visible = true;
+                CBIndRev.SelectedIndex = 0;
+                txtIndError.Visible = true;
+                txtIndError.Enabled = true;
+                CBIndRev.Enabled = true;
+            }
+            catch (MySqlException ex)
+            {
+                thisConnection.Close();
+                mySqlConn.Close();
+                MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+        }
+
+        void CargarFleteLEGACY()                      ///////////// Carga el Flete WEB ///////////////////////////
         {
             numero_renglones = 0;
             texto = "";
@@ -1016,6 +1314,185 @@ namespace Recepcion_Bascula
             //comboBox3.Visible = false;
             //comboBox4.Visible = false;
             //comboBox5.Visible = false;
+        }
+        void CargarFlete()                      ///////////// Carga el Flete WEB ///////////////////////////
+        {
+            numero_renglones = 0;
+            texto = "";
+            texto = texto + "                  GRUPO U   \r\n\r\n"; numero_renglones++; numero_renglones++; numero_renglones++;
+            texto = texto + "  Orden de Flete: " + numflete.ToString() + "\r\n"; numero_renglones++;
+            String cve_responsable = "";
+            String txt_chofer = "";
+            String txt_placas = "";
+            this.DGV1.Rows.Clear();
+
+            // INICIO CORRECCIÓN: Cierre explícito antes de abrir
+            if (mySqlConn.State == System.Data.ConnectionState.Open)
+                mySqlConn.Close();
+            // FIN CORRECCIÓN
+
+            MySqlCommand cmnd1 = mySqlConn.CreateCommand();
+            MySqlDataReader reader;
+            cmnd1.CommandText = "SELECT * FROM tb_mstr_flete WHERE id_flete = " + Convert.ToInt32(numflete);
+            try
+            {
+                mySqlConn.Open();
+                reader = cmnd1.ExecuteReader();
+                while (reader.Read())
+                {
+                    id_proveedor = reader.GetString(3); aux_id_proveedor = reader.GetString(3);
+                    id_rancho = reader.GetString(4); aux_id_rancho = reader.GetString(4);
+                    origen = reader.GetString(27); aux_od = reader.GetString(27);
+                    txtobs.Text = reader.GetString(11); aux_observacion = reader.GetString(11);
+                    id_responsable = reader.GetString(22); aux_id_responsable = reader.GetString(22);
+                    cve_responsable = reader.GetString(22);
+                    txt_chofer = reader.GetString(18);
+                    txt_placas = reader.GetString(17);
+                    aux_id_tipo_flete = reader.GetString(21);
+                    aux_valor_transportista = reader.GetString(31);
+                    fecha_carga = reader.GetString(9);
+
+                    if (reader.GetString(28).ToString().Equals("P"))
+                    {
+                        plataforma = "Plataforma";
+                        tipo_transporte = "Plataforma";
+                        aux_num_economico = reader.GetString(29).ToString();
+                        aux_valor_operador = reader.GetString(30);
+                        aux_chofer = "Plataforma";
+                    }
+                    else
+                    {
+                        numero_economico = txt_placas.ToString(); aux_num_economico = txt_placas.ToString();
+                        aux_valor_operador = reader.GetString(31);
+                        chofer = txt_chofer.ToString(); aux_chofer = chofer;
+                    }
+                    if (reader.GetString(28).ToString().Equals("R")) { tipo_transporte = "Rabon"; }
+                    if (reader.GetString(28).ToString().Equals("T")) { tipo_transporte = "Torton"; }
+                    if (reader.GetString(28).ToString().Equals("A")) { tipo_transporte = "Tractor"; }
+                    if (reader.GetString(28).ToString().Equals("G")) { tipo_transporte = "Gondula"; }
+                    if (reader.GetString(28).ToString().Equals("O")) { tipo_transporte = "Otro"; }
+
+                    aux_transporte = tipo_transporte;
+                }
+                cmnd1.Dispose();
+                reader.Dispose();
+
+                this.DGVtemporal.Rows.Clear();
+                MySqlCommand cmnd2 = mySqlConn.CreateCommand();
+                MySqlDataReader reader2;
+                cmnd2.CommandText = "SELECT * FROM tb_det_flete WHERE id_flete = " + Convert.ToInt32(numflete);
+                reader2 = cmnd2.ExecuteReader();
+                while (reader2.Read())
+                {
+                    if (reader2.GetString(2).Length > 2)
+                    {
+                        this.DGVtemporal.Rows.Add(false, reader2.GetString(5).ToString(), reader2.GetString(3).ToString(), reader2.GetString(2).ToString(), reader2.GetString(5).ToString(), "", "", "", "", "", reader2.GetString(10).ToString(), reader2.GetString(24).ToString(), reader2.GetString(9).ToString(), reader2.GetString(30).ToString(), reader2.GetString(31).ToString(), "MP", reader2.GetString(6).ToString(), reader2.GetString(28).ToString(), reader2.GetString(29).ToString(), reader2.GetString(7).ToString());
+                    }
+                    else
+                    {
+                        this.DGVtemporal.Rows.Add(false, reader2.GetString(5).ToString(), reader2.GetString(3).ToString(), reader2.GetString(2).ToString(), reader2.GetString(5).ToString(), "", "", "", "", "", reader2.GetString(10).ToString(), reader2.GetString(24).ToString(), reader2.GetString(9).ToString(), reader2.GetString(30).ToString(), reader2.GetString(31).ToString(), "PT", reader2.GetString(6).ToString(), reader2.GetString(28).ToString(), reader2.GetString(29).ToString(), reader2.GetString(7).ToString());
+                    }
+                    textBox10.Text = reader2.GetString(24);
+
+                    id_rancho = reader2.GetString(23);
+                    id_responsable = reader2.GetString(22); aux_nombre_proveedor = reader2.GetString(22);
+                    id_linea = reader2.GetString(25); aux_origen = reader2.GetString(25);
+                }
+                cmnd2.Dispose();
+                reader2.Dispose();
+
+                MySqlCommand cmnd3 = mySqlConn.CreateCommand();
+                MySqlDataReader reader3;
+                cmnd3.CommandText = "SELECT nom_responsable FROM tb_cat_responsables WHERE id_responsable = '" + cve_responsable + "'";
+                reader3 = cmnd3.ExecuteReader();
+                while (reader3.Read())
+                {
+                    aux_responsable = reader3.GetString(0);
+                }
+                cmnd3.Dispose();
+                reader3.Dispose();
+
+                MySqlCommand cmndOD = mySqlConn.CreateCommand();
+                MySqlDataReader readerOD;
+                cmndOD.CommandText = "SELECT orde FROM tb_cat_origen_destino WHERE id_od = '" + aux_od.ToString() + "'";
+                readerOD = cmndOD.ExecuteReader();
+                while (readerOD.Read())
+                {
+                    texto = texto + "  Destino: " + readerOD.GetString(0) + "\r\n";
+                }
+                cmndOD.Dispose();
+                readerOD.Dispose();
+
+                MySqlCommand cmnd4 = mySqlConn.CreateCommand();
+                MySqlDataReader reader4;
+                cmnd4.CommandText = "SELECT nom_proveedor FROM tb_cat_proveedor WHERE id_proveedor = '" + id_proveedor + "'";
+                reader4 = cmnd4.ExecuteReader();
+                while (reader4.Read())
+                {
+                    texto = texto + "  Proveedor: " + reader4.GetString(0) + "\r\n";
+                }
+                cmnd4.Dispose();
+                reader4.Dispose();
+
+                MySqlCommand cmnd5 = mySqlConn.CreateCommand();
+                MySqlDataReader reader5;
+                cmnd5.CommandText = "SELECT nom_rancho FROM tb_cat_rancho WHERE id_proveedor = '" + id_proveedor + "' AND id_rancho ='" + aux_id_rancho + "'";
+                reader5 = cmnd5.ExecuteReader();
+                while (reader5.Read())
+                {
+                    texto = texto + "  Rancho: " + reader5.GetString(0) + "\r\n";
+                    txtrch.Text = reader5.GetString(0).ToString();
+                }
+                cmnd5.Dispose();
+                reader5.Dispose();
+
+                texto = texto + "  Fecha Carga : " + fecha_carga + "\r\n";
+                texto = texto + "  Movimiento FLETES COSECHA \r\n"; numero_renglones++;
+                texto = texto + "  Camion Tipo: " + aux_transporte + "\r\n"; numero_renglones++;
+
+                texto = texto + "\r\n Responsable: " + aux_responsable.ToString() + "\r\n\r\n"; numero_renglones++; numero_renglones++; numero_renglones++;
+                texto = texto + " Transporta: " + aux_chofer.ToString() + "\r\n"; numero_renglones++;
+                texto = texto + " Num Economico: " + aux_num_economico.ToString() + "\r\n"; numero_renglones++;
+
+                if (aux_transporte.Equals("Plataforma"))
+                {
+                    MySqlCommand cmnd6 = mySqlConn.CreateCommand();
+                    MySqlDataReader reader6;
+                    cmnd6.CommandText = "SELECT nom_operador FROM tb_cat_operadores WHERE id_operador = '" + aux_valor_operador.ToString() + "'";
+                    reader6 = cmnd6.ExecuteReader();
+                    while (reader6.Read())
+                    {
+                        texto = texto + " Operador: " + reader6.GetString(0) + "\r\n\r\n"; numero_renglones++; numero_renglones++;
+                        txttrans.Text = reader6.GetString(0).ToString();
+                    }
+                    cmnd6.Dispose();
+                    reader6.Dispose();
+                }
+                else
+                {
+                    MySqlCommand cmnd7 = mySqlConn.CreateCommand();
+                    MySqlDataReader reader7;
+                    cmnd7.CommandText = "SELECT nom_transportista FROM tb_cat_transportistas WHERE id_transportista = '" + aux_valor_operador.ToString() + "'";
+                    reader7 = cmnd7.ExecuteReader();
+                    while (reader7.Read())
+                    {
+                        texto = texto + " Operador: " + reader7.GetString(0) + "\r\n\r\n"; numero_renglones++; numero_renglones++;
+                    }
+                    cmnd7.Dispose();
+                    reader7.Dispose();
+                }
+                texto = texto + " Productos en Flete \r\n --------  --------  --------  --------\r\n"; numero_renglones++; numero_renglones++;
+                mySqlConn.Close();
+                actualizarGridFletes();
+            }
+            catch (MySqlException ex)
+            {
+                // INICIO CORRECCIÓN: Asegurar cierre en caso de error
+                if (mySqlConn.State == System.Data.ConnectionState.Open)
+                    mySqlConn.Close();
+                // FIN CORRECCIÓN
+                MessageBox.Show(ex.ToString());
+            }
         }
 
         void actualizarGridFletes()
@@ -4558,5 +5035,168 @@ namespace Recepcion_Bascula
             }
             #endregion
         }
+
+        #region METODOS PARA LIBERAR FLETES PENDIENTES Y FOLIOS EXCEPCIONALES
+        // INICIO NUEVO MÉTODO: Liberar fletes pendientes con cierre explícito de conexión
+        private void LiberarFletesPendientes(string folios)
+        {
+            // Asegurar cierre de mySqlConn antes de usarla
+            if (mySqlConn.State == System.Data.ConnectionState.Open)
+                mySqlConn.Close();
+
+            try
+            {
+                mySqlConn.Open();
+                using (MySqlCommand cmndLiberar = mySqlConn.CreateCommand())
+                {
+                    // Actualizar estatus a liberado para los folios seleccionados
+                    cmndLiberar.CommandText = "UPDATE tb_mstr_flete SET estatus = 'L' WHERE id_flete IN (" + folios + ") AND estatus = 'A'";
+                    cmndLiberar.ExecuteNonQuery();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al liberar fletes: " + ex.Message, "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (mySqlConn.State == System.Data.ConnectionState.Open)
+                    mySqlConn.Close();
+            }
+        }
+        // FIN NUEVO MÉTODO
+
+        // INICIO NUEVO MÉTODO: Liberar folios excepcionales persistentes
+        private void LiberarFoliosExcepcionales()
+        {
+            string[] foliosExcepcionales = { "405889", "406032", "405975", "406026", "405940" };
+            string foliosConcatenados = string.Join(",", foliosExcepcionales);
+
+            // Asegurar cierre de mySqlConn antes de usarla
+            if (mySqlConn.State == System.Data.ConnectionState.Open)
+                mySqlConn.Close();
+
+            try
+            {
+                mySqlConn.Open();
+                using (MySqlCommand cmndVerificar = mySqlConn.CreateCommand())
+                {
+                    // Verificar estado actual de los folios
+                    cmndVerificar.CommandText = "SELECT id_flete, estatus FROM tb_mstr_flete WHERE id_flete IN (" + foliosConcatenados + ")";
+                    using (MySqlDataReader readerVerif = cmndVerificar.ExecuteReader())
+                    {
+                        while (readerVerif.Read())
+                        {
+                            string idFlete = readerVerif.GetString(0);
+                            string estatusActual = readerVerif.IsDBNull(1) ? "NULL" : readerVerif.GetString(1);
+                            Console.WriteLine("Folio: " + idFlete + " - Estatus: " + estatusActual);
+                        }
+                    }
+                }
+
+                using (MySqlCommand cmndLiberar = mySqlConn.CreateCommand())
+                {
+                    // Forzar actualización de estatus sin importar el estado actual
+                    cmndLiberar.CommandText = "UPDATE tb_mstr_flete SET estatus = 'L' WHERE id_flete IN (" + foliosConcatenados + ")";
+                    int filasAfectadas = cmndLiberar.ExecuteNonQuery();
+                    Console.WriteLine("Folios liberados: " + filasAfectadas.ToString());
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al liberar folios excepcionales: " + ex.Message, "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (mySqlConn.State == System.Data.ConnectionState.Open)
+                    mySqlConn.Close();
+
+                // Recargar lista de pendientes inmediatamente
+                cargar_fletes_pendientes_internet();
+            }
+        }
+        // FIN NUEVO MÉTODO
+
+        // INICIO NUEVO MÉTODO: Liberar fletes seleccionados en el listBox
+        private void LiberarFletesSeleccionados()
+        {
+            if (listBox1.SelectedItems.Count == 0)
+            {
+                MessageBox.Show("No hay fletes seleccionados para liberar", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            List<string> foliosSeleccionados = new List<string>();
+
+            // Los items están en formato: folio, orden, espacio en blanco
+            // Seleccionar solo los folios (cada 3 items)
+            for (int i = 0; i < listBox1.SelectedIndices.Count; i++)
+            {
+                int selectedIndex = listBox1.SelectedIndices[i];
+                // Los folios están en posiciones 0, 3, 6, 9... (múltiplos de 3)
+                if (selectedIndex % 3 == 0)
+                {
+                    string item = listBox1.Items[selectedIndex].ToString().Trim();
+                    int folioNum;
+                    if (int.TryParse(item, out folioNum))
+                    {
+                        foliosSeleccionados.Add(folioNum.ToString());
+                    }
+                }
+            }
+
+            if (foliosSeleccionados.Count == 0)
+            {
+                MessageBox.Show("No se identificaron folios válidos en la selección", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string foliosConcatenados = string.Join(",", foliosSeleccionados);
+
+            DialogResult resultado = MessageBox.Show(
+                "¿Desea liberar " + foliosSeleccionados.Count.ToString() + " flete(s)?\nFolios: " + foliosConcatenados,
+                "Confirmar Liberación",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (resultado == DialogResult.Yes)
+            {
+                LiberarFletesPendientes(foliosConcatenados);
+                cargar_fletes_pendientes_internet();
+            }
+        }
+        // FIN NUEVO MÉTODO
+        // INICIO MÉTODO AUXILIAR: Asegurar estado de conexiones
+        private void AsegurarCierreMySqlConn()
+        {
+            if (mySqlConn.State == System.Data.ConnectionState.Open)
+            {
+                try
+                {
+                    mySqlConn.Close();
+                }
+                catch { }
+            }
+        }
+
+        private void AsegurarCierreThisConnection()
+        {
+            if (thisConnection.State == System.Data.ConnectionState.Open)
+            {
+                try
+                {
+                    thisConnection.Close();
+                }
+                catch { }
+            }
+        }
+
+        private void AsegurarCierreTodasConexiones()
+        {
+            AsegurarCierreMySqlConn();
+            AsegurarCierreThisConnection();
+        }
+        // FIN MÉTODOS AUXILIARES
+        #endregion
     }
 }
