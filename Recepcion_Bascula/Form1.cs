@@ -361,6 +361,13 @@ namespace Recepcion_Bascula
                 this.Close(); // Cerramos el formulario para dar paso al actualizador
             }
             #endregion
+            // FIX BUG-02/03: listBox1 nunca tenía habilitada la selección múltiple (quedaba en
+            // SelectionMode.One por default), por lo que era imposible seleccionar varios folios
+            // a la vez para liberarlos o imprimirlos en lote. Se habilita aquí en código para no
+            // depender de Form1.Designer.cs.
+            listBox1.SelectionMode = SelectionMode.MultiExtended;
+            ConfigurarMenuContextualListBox1();
+
             cargar_linea();
             //tabla();
             try
@@ -1614,51 +1621,78 @@ namespace Recepcion_Bascula
 
         private void btnimpticket_Click(object sender, EventArgs e)
         {
-            if (consulta == "N")
+            // FIX BUG-04: deshabilitar el botón ANTES de imprimir (antes solo se deshabilitaba
+            // al final). Como la impresión es síncrona y puede tardar (hasta 3 copias físicas por
+            // ticket), un doble clic durante ese lapso alcanzaba a disparar una segunda impresión
+            // completa, apilando trabajos y provocando los bloqueos que obligaban a cerrar y
+            // reabrir el módulo.
+            btnimpticket.Enabled = false;
+            this.UseWaitCursor = true;
+
+            try
             {
-                CargarFlete();
-                int largo, ancho;
-                ancho = 300;
-                //largo = rencontrol * 105;
-                largo = 1100 / 3;
-                PrintDocument formulario = new PrintDocument();
-                formulario.PrintPage += new PrintPageEventHandler(Datos_Cliente);
-                formulario.DefaultPageSettings.PaperSize = new System.Drawing.Printing.PaperSize("BASCULA", ancho, largo); // defines el tamaño del papel
-                //formulario.PrinterSettings.PrinterName = formulario.PrinterSettings.IsDefaultPrinter;
-                //formulario.PrinterSettings.PrinterName = "ZDesigner TLP 2844";
-                //formulario.PrinterSettings.PrinterName = "ZDesigner TLP 2844 (Copiar 1)";
-                //formulario.PrinterSettings.PrinterName = "PDFCreator";
-                for (int j = 0; j < 3; j++)
+                if (consulta == "N")
                 {
-                    formulario.Print();
-                }
-            }
-            else
-            {
-                a = 0;
-                for (a = 0; a < DGV1.Rows.Count; a++)
-                {
-                    if (Convert.ToString(DGV1.Rows[a].Cells[1].Value).Trim() == "08")
+                    CargarFlete();
+                    int largo, ancho;
+                    ancho = 300;
+                    //largo = rencontrol * 105;
+                    largo = 1100 / 3;
+                    PrintDocument formulario = new PrintDocument();
+                    formulario.PrintPage += new PrintPageEventHandler(Datos_Cliente);
+                    formulario.DefaultPageSettings.PaperSize = new System.Drawing.Printing.PaperSize("BASCULA", ancho, largo); // defines el tamaño del papel
+                    //formulario.PrinterSettings.PrinterName = formulario.PrinterSettings.IsDefaultPrinter;
+                    //formulario.PrinterSettings.PrinterName = "ZDesigner TLP 2844";
+                    //formulario.PrinterSettings.PrinterName = "ZDesigner TLP 2844 (Copiar 1)";
+                    //formulario.PrinterSettings.PrinterName = "PDFCreator";
+                    for (int j = 0; j < 3; j++)
                     {
-                        thisConnection.Open();
-                        cmnd1 = thisConnection.CreateCommand();
-                        cmnd1.CommandText = "select rmp_recibo from tb_mstr_recepcion_esparrago where rmp_ticket = '" + Convert.ToString(txtticket.Text) + "'";
-                        rec_esp = Convert.ToString(cmnd1.ExecuteScalar());
-                        thisConnection.Close();
-                        PrintDocument pd = new System.Drawing.Printing.PrintDocument();
-                        pd.DefaultPageSettings.PaperSize = new PaperSize("etiqueta", 307, 393);
-                        pd.PrintPage += new PrintPageEventHandler(this.printDocument1_PrintPage);
-                        //PrintPreviewDialog VistaPrevia = new PrintPreviewDialog();
-                        //VistaPrevia.Document = pd;
-                        //VistaPrevia.ShowDialog();
-                        for (int j = 0; j < 3; j++)
+                        formulario.Print();
+                    }
+                }
+                else
+                {
+                    a = 0;
+                    for (a = 0; a < DGV1.Rows.Count; a++)
+                    {
+                        if (Convert.ToString(DGV1.Rows[a].Cells[1].Value).Trim() == "08")
                         {
-                            pd.Print();
+                            // FIX BUG-01/04: cerrar la conexión si quedó abierta por un intento previo,
+                            // y envolver en try/finally para no dejarla abierta si falla la consulta.
+                            if (thisConnection.State == System.Data.ConnectionState.Open)
+                                thisConnection.Close();
+                            try
+                            {
+                                thisConnection.Open();
+                                cmnd1 = thisConnection.CreateCommand();
+                                cmnd1.CommandText = "select rmp_recibo from tb_mstr_recepcion_esparrago where rmp_ticket = '" + Convert.ToString(txtticket.Text) + "'";
+                                rec_esp = Convert.ToString(cmnd1.ExecuteScalar());
+                            }
+                            finally
+                            {
+                                if (thisConnection.State == System.Data.ConnectionState.Open)
+                                    thisConnection.Close();
+                            }
+                            PrintDocument pd = new System.Drawing.Printing.PrintDocument();
+                            pd.DefaultPageSettings.PaperSize = new PaperSize("etiqueta", 307, 393);
+                            pd.PrintPage += new PrintPageEventHandler(this.printDocument1_PrintPage);
+                            //PrintPreviewDialog VistaPrevia = new PrintPreviewDialog();
+                            //VistaPrevia.Document = pd;
+                            //VistaPrevia.ShowDialog();
+                            for (int j = 0; j < 3; j++)
+                            {
+                                pd.Print();
+                            }
+                            i = 1;
                         }
-                        i = 1;
                     }
                 }
             }
+            finally
+            {
+                this.UseWaitCursor = false;
+            }
+
             btnimpticket.Enabled = false;
             btnGuardar.Enabled = false;
             btnCancel.Enabled = false;
@@ -1822,6 +1856,9 @@ namespace Recepcion_Bascula
             #region cuando el flete se carga de internet
             if (lugar == 1)
             {
+                // FIX BUG-01: cerrar la conexión si quedó abierta por un intento previo
+                if (mySqlConn.State == System.Data.ConnectionState.Open)
+                    mySqlConn.Close();
                 try
                 {
                     mySqlConn.Open();
@@ -1962,45 +1999,60 @@ namespace Recepcion_Bascula
             float pos_y = 15;
             //ev.Graphics.DrawString("Nombre: ", fuente, Brushes.Black, pos_x, pos_y, new StringFormat());
 
+            // FIX BUG-06: Image.FromFile mantiene el archivo bloqueado hasta que el Image se libera
+            // (Dispose). Antes "newImage" nunca se liberaba, así que el archivo qrcode.png quedaba
+            // en uso indefinidamente (hasta que el garbage collector lo recogiera, en un momento
+            // impredecible). Al imprimir un solo flete esto pasaba casi inadvertido porque había
+            // tiempo entre un ticket y otro; pero al imprimir varios fletes seguidos (impresión
+            // masiva), CargarFlete() intentaba reescribir qrcode.png para el siguiente folio
+            // mientras el archivo seguía bloqueado por el ticket anterior, y fallaba con
+            // "el archivo está siendo utilizado por otro proceso". Se envuelve en try/finally
+            // para liberar el archivo apenas se termina de dibujar cada ticket.
             Image newImage = Image.FromFile(@"C:\SisGabWeb\qrcode.png");
+            try
+            {
+                //cuando son 1 productos en el ticket
+                if (numero_renglones == 16)
+                    coor_y_ima = 360;
 
-            //cuando son 1 productos en el ticket
-            if (numero_renglones == 16)
-                coor_y_ima = 360;
+                //cuando son 2 productos en el ticket
+                if (numero_renglones == 17)
+                    coor_y_ima = 427;
 
-            //cuando son 2 productos en el ticket
-            if (numero_renglones == 17)
-                coor_y_ima = 427;
+                //cuando son 3 productos en el ticket
+                if (numero_renglones == 18)
+                    coor_y_ima = 500;
 
-            //cuando son 3 productos en el ticket
-            if (numero_renglones == 18)
-                coor_y_ima = 500;
+                //cuando son 4 productos en el ticket
+                if (numero_renglones == 19)
+                    coor_y_ima = 573;
 
-            //cuando son 4 productos en el ticket
-            if (numero_renglones == 19)
-                coor_y_ima = 573;
+                //cuando son 5 productos en el ticket
+                if (numero_renglones == 20)
+                    coor_y_ima = 646;
 
-            //cuando son 5 productos en el ticket
-            if (numero_renglones == 20)
-                coor_y_ima = 646;
+                //cuando son 6 productos en el ticket
+                if (numero_renglones == 21)
+                    coor_y_ima = 719;
 
-            //cuando son 6 productos en el ticket
-            if (numero_renglones == 21)
-                coor_y_ima = 719;
+                //cuando son 7 productos en el ticket
+                if (numero_renglones == 22)
+                    coor_y_ima = 792;
 
-            //cuando son 7 productos en el ticket
-            if (numero_renglones == 22)
-                coor_y_ima = 792;
-
-            //si tiene observaciones
-            if (aux_observacion.Trim() != "")
-                coor_y_ima = 800;
+                //si tiene observaciones
+                if (aux_observacion.Trim() != "")
+                    coor_y_ima = 800;
 
 
-            ev.Graphics.DrawImage(newImage, 15, coor_y_ima);
-            ev.Graphics.DrawString(texto, fuente, Brushes.Black, pos_x + 6, pos_y, new StringFormat());
-            ev.Graphics.DrawString("F-100-PAA-64\n\r Rev:02", fuente, Brushes.Black, 15, coor_y_ima + 150);
-            numero_renglones = 0;
+                ev.Graphics.DrawImage(newImage, 15, coor_y_ima);
+                ev.Graphics.DrawString(texto, fuente, Brushes.Black, pos_x + 6, pos_y, new StringFormat());
+                ev.Graphics.DrawString("F-100-PAA-64\n\r Rev:02", fuente, Brushes.Black, 15, coor_y_ima + 150);
+                numero_renglones = 0;
+            }
+            finally
+            {
+                newImage.Dispose();
+            }
         }
 
         //botón cancelar
@@ -3213,12 +3265,27 @@ namespace Recepcion_Bascula
                 {
                     if (aux_opcion == "I")
                     {
-                        mySqlConn.Open();
-                        cmnd = mySqlConn.CreateCommand();
-                        cmnd.CommandText = "select count(*) from tb_mstr_flete where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " and " +
-                                           "id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
-                        int existe_flete = Convert.ToInt32(cmnd.ExecuteScalar());
-                        mySqlConn.Close();
+                        // FIX BUG-01: cerrar la conexión si quedó abierta por un intento previo,
+                        // y envolver en try/finally para garantizar el cierre aunque falle la consulta.
+                        // Antes, un error aquí dejaba mySqlConn abierta y abortaba el UPDATE de estatus
+                        // posterior, impidiendo que el flete se liberara de la lista de pendientes.
+                        if (mySqlConn.State == System.Data.ConnectionState.Open)
+                            mySqlConn.Close();
+
+                        int existe_flete;
+                        try
+                        {
+                            mySqlConn.Open();
+                            cmnd = mySqlConn.CreateCommand();
+                            cmnd.CommandText = "select count(*) from tb_mstr_flete where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " and " +
+                                               "id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
+                            existe_flete = Convert.ToInt32(cmnd.ExecuteScalar());
+                        }
+                        finally
+                        {
+                            if (mySqlConn.State == System.Data.ConnectionState.Open)
+                                mySqlConn.Close();
+                        }
                         if (existe_flete == 0)
                         {
                             MessageBox.Show("El proveedor y/o el flete no coinciden\r\nFavor de verificarlo", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -3441,7 +3508,7 @@ namespace Recepcion_Bascula
                                     mySqlConn.Open();
                                     cmnd = mySqlConn.CreateCommand();
                                     //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
-                                    cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " " +
+                                    cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " " +
                                                        "and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
                                     reader = cmnd.ExecuteReader();
                                     reader.Dispose();
@@ -3466,9 +3533,12 @@ namespace Recepcion_Bascula
 
 
                                     cmnd = mySqlConn.CreateCommand();
+                                    // FIX BUG-05: usar id_ticket (SCOPE_IDENTITY real) en vez de txtticket.Text (folio precalculado en Alta)
+                                    // para que el ticket_bascula grabado coincida siempre con el id_ticket real de tb_mstr_recepcion_bascula
+                                    // y tb_det_recepcion_bascula, evitando inconsistencias con Recepción de Materia Prima.
                                     cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, " +
                                                         "lugar, error, error_comenta) values " +
-                                                    "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + txtticket.Text + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                                    "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
                                     reader = cmnd.ExecuteReader();
                                     reader.Dispose();
                                     mySqlConn.Close();
@@ -3589,7 +3659,7 @@ namespace Recepcion_Bascula
                                 mySqlConn.Open();
                                 cmnd = mySqlConn.CreateCommand();
                                 //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
-                                cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', " +
+                                cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + id_ticket + "', " +
                                                    "recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', " +
                                                    "hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero + " and id_proveedor = '" + txtclaveprov.Text + "'";
                                 reader = cmnd.ExecuteReader();
@@ -3614,7 +3684,7 @@ namespace Recepcion_Bascula
 
                                 cmnd = mySqlConn.CreateCommand();
                                 cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
-                                                "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + txtticket.Text + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                                "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
                                 reader = cmnd.ExecuteReader();
                                 reader.Dispose();
                                 mySqlConn.Close();
@@ -3787,7 +3857,7 @@ namespace Recepcion_Bascula
                                     cmnd = mySqlConn.CreateCommand();
                                     //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
                                     cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', " +
-                                                       "ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
+                                                       "ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
                                                        "comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' " +
                                                        "where id_flete = " + numero + " and id_proveedor = '" + txtclaveprov.Text + "'";
                                     reader = cmnd.ExecuteReader();
@@ -3815,7 +3885,7 @@ namespace Recepcion_Bascula
 
                                     cmnd = mySqlConn.CreateCommand();
                                     cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
-                                                    "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + txtticket.Text + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                                    "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
                                     reader = cmnd.ExecuteReader();
                                     reader.Dispose();
                                     mySqlConn.Close();
@@ -3945,7 +4015,7 @@ namespace Recepcion_Bascula
                                         cmnd = mySqlConn.CreateCommand();
                                         //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
                                         cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', " +
-                                                           "ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
+                                                           "ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
                                                            "comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' " +
                                                            "where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " and " +
                                                            "id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
@@ -3971,7 +4041,7 @@ namespace Recepcion_Bascula
 
                                         cmnd = mySqlConn.CreateCommand();
                                         cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
-                                                        "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + txtticket.Text + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                                        "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
                                         reader = cmnd.ExecuteReader();
                                         reader.Dispose();
                                         mySqlConn.Close();
@@ -4040,8 +4110,10 @@ namespace Recepcion_Bascula
                             canti = Convert.ToDecimal(DGV1.Rows[i].Cells["Columna02"].Value);
                             thisConnection.Open();
                             cmnd1 = thisConnection.CreateCommand();
+                            // FIX BUG-05: usar id_ticket (SCOPE_IDENTITY real) en vez de txtticket.Text (folio precalculado en Alta)
+                            // para que rmp_ticket coincida con el id_ticket real y el registro aparezca correctamente en Materia Prima.
                             cmnd1.CommandText = "insert into tb_mstr_recepcion_esparrago (rmp_fecha, rmp_ticket, prov_clave, rch_clave, tbl_clave, prod_clave, lin_clave, rmp_pesador, rmp_hora, rmp_num_envase, rmp_estatus) " +
-                                                "values ('" + DTPFecha.Value.ToShortDateString() + "', '" + txtticket.Text + "', '" + txtclaveprov.Text + "', '" + rch_clave + "', " +
+                                                "values ('" + DTPFecha.Value.ToShortDateString() + "', '" + id_ticket + "', '" + txtclaveprov.Text + "', '" + rch_clave + "', " +
                                                 "'" + tabl + "', '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "', '" + Convert.ToString(DGV1.Rows[i].Cells[1].Value) + "', " +
                                                 "'" + CBRecBas.SelectedItem.ToString().Trim() + "', '" + txtpesohora.Value.ToString("HH:mm:ss") + "', " + canti + ", 'P') " +
                                                 "select scope_identity()";
@@ -5036,6 +5108,31 @@ namespace Recepcion_Bascula
             #endregion
         }
 
+        // INICIO NUEVO MÉTODO: menú contextual (clic derecho) para listBox1 con las acciones de
+        // liberación y de impresión masiva. Se construye 100% en código para no depender de
+        // Form1.Designer.cs (no se agregaron botones nuevos al formulario).
+        private void ConfigurarMenuContextualListBox1()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+
+            ToolStripMenuItem itemLiberar = new ToolStripMenuItem("Liberar fletes seleccionados");
+            itemLiberar.Click += (s, e) => LiberarFletesSeleccionados();
+
+            ToolStripMenuItem itemImprimir = new ToolStripMenuItem("Imprimir tickets seleccionados (masivo)");
+            itemImprimir.Click += (s, e) => ImprimirFletesSeleccionados();
+
+            ToolStripMenuItem itemFolioManual = new ToolStripMenuItem("Liberar folio(s) excepcional(es)...");
+            itemFolioManual.Click += (s, e) => MostrarDialogoFoliosExcepcionales();
+
+            menu.Items.Add(itemLiberar);
+            menu.Items.Add(itemImprimir);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(itemFolioManual);
+
+            listBox1.ContextMenuStrip = menu;
+        }
+        // FIN NUEVO MÉTODO
+
         #region METODOS PARA LIBERAR FLETES PENDIENTES Y FOLIOS EXCEPCIONALES
         // INICIO NUEVO MÉTODO: Liberar fletes pendientes con cierre explícito de conexión
         private void LiberarFletesPendientes(string folios)
@@ -5066,13 +5163,51 @@ namespace Recepcion_Bascula
         }
         // FIN NUEVO MÉTODO
 
-        // INICIO NUEVO MÉTODO: Liberar folios excepcionales persistentes
-        private void LiberarFoliosExcepcionales()
+        // INICIO MÉTODO (REEMPLAZA A LiberarFoliosExcepcionales): ya NO usa una lista de folios fija.
+        // El motivo por el que los folios "excepcionales" no se liberaban solos era que listBox1 nunca
+        // tuvo habilitada la selección múltiple (SelectionMode quedaba en "One" por default), así que
+        // nunca fue posible seleccionar varios folios a la vez: el operador tenía que forzarlos uno por
+        // uno, lo que llevó a hardcodear una lista fija de folios "atorados" como parche temporal.
+        // Con SelectionMode.MultiExtended habilitado (ver Recepcion_bascula_Load) y la selección por fila
+        // completa de LiberarFletesSeleccionados, este flujo ya cubre cualquier folio excepcional sin
+        // necesidad de mantener una lista fija en el código.
+        // Se deja este método para liberar por número de folio capturado manualmente (por si el folio
+        // ya no aparece en la lista de pendientes, p.ej. quedó en un estatus distinto de 'A').
+        private void LiberarFoliosPorNumero(string foliosCapturados)
         {
-            string[] foliosExcepcionales = { "405889", "406032", "405975", "406026", "405940" };
-            string foliosConcatenados = string.Join(",", foliosExcepcionales);
+            if (string.IsNullOrWhiteSpace(foliosCapturados))
+            {
+                MessageBox.Show("Escriba uno o varios folios separados por coma", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
-            // Asegurar cierre de mySqlConn antes de usarla
+            // Validar y normalizar: solo números separados por coma
+            List<string> foliosValidos = new List<string>();
+            foreach (string parte in foliosCapturados.Split(','))
+            {
+                int folioNum;
+                if (int.TryParse(parte.Trim(), out folioNum))
+                    foliosValidos.Add(folioNum.ToString());
+            }
+
+            if (foliosValidos.Count == 0)
+            {
+                MessageBox.Show("No se capturaron folios numéricos válidos", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string foliosConcatenados = string.Join(",", foliosValidos);
+
+            DialogResult resultado = MessageBox.Show(
+                "¿Desea liberar " + foliosValidos.Count.ToString() + " folio(s)?\n" + foliosConcatenados,
+                "Confirmar Liberación",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (resultado != DialogResult.Yes)
+                return;
+
+            // Verificar estado actual antes de forzar el cambio, para dejar rastro en caso de auditoría
             if (mySqlConn.State == System.Data.ConnectionState.Open)
                 mySqlConn.Close();
 
@@ -5081,7 +5216,6 @@ namespace Recepcion_Bascula
                 mySqlConn.Open();
                 using (MySqlCommand cmndVerificar = mySqlConn.CreateCommand())
                 {
-                    // Verificar estado actual de los folios
                     cmndVerificar.CommandText = "SELECT id_flete, estatus FROM tb_mstr_flete WHERE id_flete IN (" + foliosConcatenados + ")";
                     using (MySqlDataReader readerVerif = cmndVerificar.ExecuteReader())
                     {
@@ -5096,7 +5230,9 @@ namespace Recepcion_Bascula
 
                 using (MySqlCommand cmndLiberar = mySqlConn.CreateCommand())
                 {
-                    // Forzar actualización de estatus sin importar el estado actual
+                    // Aquí sí se fuerza el cambio de estatus sin filtrar por 'A', porque estos son
+                    // folios que el operador identificó manualmente como casos excepcionales
+                    // (p. ej. quedaron en un estatus distinto por un error previo).
                     cmndLiberar.CommandText = "UPDATE tb_mstr_flete SET estatus = 'L' WHERE id_flete IN (" + foliosConcatenados + ")";
                     int filasAfectadas = cmndLiberar.ExecuteNonQuery();
                     Console.WriteLine("Folios liberados: " + filasAfectadas.ToString());
@@ -5104,7 +5240,7 @@ namespace Recepcion_Bascula
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error al liberar folios excepcionales: " + ex.Message, "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Error al liberar folios: " + ex.Message, "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -5117,37 +5253,59 @@ namespace Recepcion_Bascula
         }
         // FIN NUEVO MÉTODO
 
-        // INICIO NUEVO MÉTODO: Liberar fletes seleccionados en el listBox
-        private void LiberarFletesSeleccionados()
+        // Muestra un pequeño diálogo (creado en código, sin depender del Designer) para capturar
+        // folios excepcionales manualmente, en vez de una lista fija en el código fuente.
+        private void MostrarDialogoFoliosExcepcionales()
         {
-            if (listBox1.SelectedItems.Count == 0)
+            using (Form dlg = new Form())
             {
-                MessageBox.Show("No hay fletes seleccionados para liberar", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+                dlg.Text = "Liberar folios excepcionales";
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.MinimizeBox = false;
+                dlg.MaximizeBox = false;
+                dlg.ClientSize = new System.Drawing.Size(360, 110);
 
-            List<string> foliosSeleccionados = new List<string>();
+                Label lbl = new Label();
+                lbl.Text = "Folios a liberar (separados por coma):";
+                lbl.SetBounds(10, 10, 340, 20);
 
-            // Los items están en formato: folio, orden, espacio en blanco
-            // Seleccionar solo los folios (cada 3 items)
-            for (int i = 0; i < listBox1.SelectedIndices.Count; i++)
-            {
-                int selectedIndex = listBox1.SelectedIndices[i];
-                // Los folios están en posiciones 0, 3, 6, 9... (múltiplos de 3)
-                if (selectedIndex % 3 == 0)
+                TextBox txt = new TextBox();
+                txt.SetBounds(10, 35, 340, 22);
+
+                Button btnOk = new Button();
+                btnOk.Text = "Liberar";
+                btnOk.DialogResult = DialogResult.OK;
+                btnOk.SetBounds(190, 70, 75, 28);
+
+                Button btnCancelDlg = new Button();
+                btnCancelDlg.Text = "Cancelar";
+                btnCancelDlg.DialogResult = DialogResult.Cancel;
+                btnCancelDlg.SetBounds(275, 70, 75, 28);
+
+                dlg.Controls.AddRange(new Control[] { lbl, txt, btnOk, btnCancelDlg });
+                dlg.AcceptButton = btnOk;
+                dlg.CancelButton = btnCancelDlg;
+
+                if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
-                    string item = listBox1.Items[selectedIndex].ToString().Trim();
-                    int folioNum;
-                    if (int.TryParse(item, out folioNum))
-                    {
-                        foliosSeleccionados.Add(folioNum.ToString());
-                    }
+                    LiberarFoliosPorNumero(txt.Text.Trim());
                 }
             }
+        }
+
+        // INICIO MÉTODO: Liberar fletes seleccionados en el listBox (varios folios a la vez)
+        // FIX: la selección se calcula por FILA completa (folio + orden + espacio en blanco = 3 items),
+        // no solo por índices múltiplos de 3. Antes, si el usuario arrastraba la selección y el índice
+        // final caía sobre la línea de "orden" o la línea en blanco, esos folios se perdían silenciosamente
+        // y solo se liberaba una parte de lo seleccionado.
+        private void LiberarFletesSeleccionados()
+        {
+            List<string> foliosSeleccionados = ObtenerFoliosSeleccionados();
 
             if (foliosSeleccionados.Count == 0)
             {
-                MessageBox.Show("No se identificaron folios válidos en la selección", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("No hay fletes seleccionados para liberar", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -5165,7 +5323,106 @@ namespace Recepcion_Bascula
                 cargar_fletes_pendientes_internet();
             }
         }
+        // FIN MÉTODO
+
+        // Devuelve, sin duplicados, el folio (primer item) de cada fila del listBox1 que tenga
+        // al menos un item seleccionado, sin importar si el usuario seleccionó la línea del folio,
+        // la de la orden o la línea en blanco de esa misma fila.
+        private List<string> ObtenerFoliosSeleccionados()
+        {
+            List<string> folios = new List<string>();
+            HashSet<int> filasVistas = new HashSet<int>();
+
+            foreach (int selectedIndex in listBox1.SelectedIndices)
+            {
+                int fila = selectedIndex / 3;
+                if (filasVistas.Contains(fila))
+                    continue;
+                filasVistas.Add(fila);
+
+                int indiceFolio = fila * 3;
+                if (indiceFolio >= listBox1.Items.Count)
+                    continue;
+
+                string item = listBox1.Items[indiceFolio].ToString().Trim();
+                int folioNum;
+                if (int.TryParse(item, out folioNum))
+                    folios.Add(folioNum.ToString());
+            }
+
+            return folios;
+        }
         // FIN NUEVO MÉTODO
+
+        // INICIO NUEVO MÉTODO: Impresión masiva de tickets de flete pendientes (PUNTO 3)
+        // Recorre cada folio seleccionado en listBox1 (selección múltiple), reutilizando el mismo
+        // flujo de impresión de un solo flete (CargarFlete + Datos_Cliente) que ya usa btnimpticket_Click,
+        // en vez de duplicar la lógica de armado del ticket.
+        private void ImprimirFletesSeleccionados()
+        {
+            List<string> folios = ObtenerFoliosSeleccionados();
+
+            if (folios.Count == 0)
+            {
+                MessageBox.Show("No hay fletes seleccionados para imprimir", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            DialogResult resultado = MessageBox.Show(
+                "¿Desea imprimir " + folios.Count.ToString() + " ticket(s) de flete?\nFolios: " + string.Join(",", folios),
+                "Confirmar Impresión Masiva",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (resultado != DialogResult.Yes)
+                return;
+
+            // FIX BUG-04: deshabilitar controles ANTES de imprimir, no después, para que un doble clic
+            // durante la impresión (síncrona) no apile varios trabajos de impresión y congele la pantalla.
+            btnimpticket.Enabled = false;
+            listBox1.Enabled = false;
+            this.UseWaitCursor = true;
+
+            // Conservar el folio actualmente cargado para no perder el trabajo en curso del operador
+            string numfleteOriginal = numflete;
+
+            try
+            {
+                foreach (string folio in folios)
+                {
+                    numflete = folio;
+                    try
+                    {
+                        CargarFlete();
+
+                        PrintDocument formulario = new PrintDocument();
+                        formulario.PrintPage += new PrintPageEventHandler(Datos_Cliente);
+                        formulario.DefaultPageSettings.PaperSize = new System.Drawing.Printing.PaperSize("BASCULA", 300, 1100 / 3);
+                        for (int j = 0; j < 3; j++)
+                        {
+                            formulario.Print();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Error al imprimir el folio " + folio + ": " + ex.Message, "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        // Continúa con el resto de los folios seleccionados en vez de abortar todo el lote
+                    }
+                }
+            }
+            finally
+            {
+                numflete = numfleteOriginal;
+                AsegurarCierreTodasConexiones();
+                this.UseWaitCursor = false;
+                listBox1.Enabled = true;
+                btnimpticket.Enabled = (numflete.Trim() != "");
+            }
+
+            MessageBox.Show("Impresión masiva finalizada", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        // FIN NUEVO MÉTODO
+
         // INICIO MÉTODO AUXILIAR: Asegurar estado de conexiones
         private void AsegurarCierreMySqlConn()
         {
