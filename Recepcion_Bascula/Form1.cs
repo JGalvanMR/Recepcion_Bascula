@@ -368,6 +368,14 @@ namespace Recepcion_Bascula
             listBox1.SelectionMode = SelectionMode.MultiExtended;
             ConfigurarMenuContextualListBox1();
 
+            // NUEVO: ToolTip explicativo sobre la impresión masiva
+            toolTip1.SetToolTip(listBox1,
+    "Seleccione varios folios manteniendo presionada la tecla Ctrl mientras hace clic. " +
+    "Luego, haga clic derecho sobre cualquier folio seleccionado y elija " +
+    "'Imprimir tickets seleccionados (masivo)' para imprimirlos todos de una sola vez.");
+
+            this.lblAyuda.Text = "¿Imprimir Varios Fletes?\n 1) Presiona Ctrl + clic para elegirlos.\n 2) Clic derecho sobre la selección.\n 3) Elige 'Imprimir tickets seleccionados (masivo)'.";
+
             cargar_linea();
             //tabla();
             try
@@ -5115,19 +5123,19 @@ namespace Recepcion_Bascula
         {
             ContextMenuStrip menu = new ContextMenuStrip();
 
-            ToolStripMenuItem itemLiberar = new ToolStripMenuItem("Liberar fletes seleccionados");
-            itemLiberar.Click += (s, e) => LiberarFletesSeleccionados();
+            //ToolStripMenuItem itemLiberar = new ToolStripMenuItem("Liberar fletes seleccionados");
+            //itemLiberar.Click += (s, e) => LiberarFletesSeleccionados();
 
             ToolStripMenuItem itemImprimir = new ToolStripMenuItem("Imprimir tickets seleccionados (masivo)");
             itemImprimir.Click += (s, e) => ImprimirFletesSeleccionados();
 
-            ToolStripMenuItem itemFolioManual = new ToolStripMenuItem("Liberar folio(s) excepcional(es)...");
-            itemFolioManual.Click += (s, e) => MostrarDialogoFoliosExcepcionales();
+            //ToolStripMenuItem itemFolioManual = new ToolStripMenuItem("Liberar folio(s) excepcional(es)...");
+            //itemFolioManual.Click += (s, e) => MostrarDialogoFoliosExcepcionales();
 
-            menu.Items.Add(itemLiberar);
+            //menu.Items.Add(itemLiberar);
             menu.Items.Add(itemImprimir);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(itemFolioManual);
+            //menu.Items.Add(itemFolioManual);
 
             listBox1.ContextMenuStrip = menu;
         }

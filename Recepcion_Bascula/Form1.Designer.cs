@@ -1,4 +1,6 @@
-﻿namespace Recepcion_Bascula
+﻿using System.Drawing;
+
+namespace Recepcion_Bascula
 {
     partial class Recepcion_bascula
     {
@@ -151,6 +153,7 @@
             this.BtnTicket = new System.Windows.Forms.Button();
             this.label3 = new System.Windows.Forms.Label();
             this.CmbTktPen = new System.Windows.Forms.ComboBox();
+            this.lblAyuda = new System.Windows.Forms.Label();
             ((System.ComponentModel.ISupportInitialize)(this.btnminimizar)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.btnsalir)).BeginInit();
             this.GBTipo.SuspendLayout();
@@ -1416,6 +1419,17 @@
             this.CmbTktPen.TabIndex = 367;
             this.CmbTktPen.SelectedValueChanged += new System.EventHandler(this.CmbTktPen_SelectedValueChanged);
             // 
+            // lblAyuda
+            // 
+            this.lblAyuda.BackColor = System.Drawing.Color.Transparent;
+            this.lblAyuda.Font = new System.Drawing.Font("SF Pro Display", 9.75F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblAyuda.ForeColor = System.Drawing.Color.Black;
+            this.lblAyuda.Location = new System.Drawing.Point(7, 241);
+            this.lblAyuda.Name = "lblAyuda";
+            this.lblAyuda.Size = new System.Drawing.Size(161, 144);
+            this.lblAyuda.TabIndex = 368;
+            this.lblAyuda.Text = "lblAyuda";
+            // 
             // Recepcion_bascula
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
@@ -1486,6 +1500,7 @@
             this.Controls.Add(this.btnAlta);
             this.Controls.Add(this.lbtil);
             this.Controls.Add(this.lbcab);
+            this.Controls.Add(this.lblAyuda);
             this.Font = new System.Drawing.Font("Lucida Sans Unicode", 8.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedSingle;
             this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
@@ -1623,6 +1638,7 @@
         private System.Windows.Forms.Button BtnTicket;
         private System.Windows.Forms.Label label3;
         private System.Windows.Forms.ComboBox CmbTktPen;
+        private System.Windows.Forms.Label lblAyuda;
     }
 }
 
