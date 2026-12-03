@@ -775,8 +775,8 @@ namespace Recepcion_Bascula
                     else
                     {
                         txtobs.Text = txtobs.Text + ", " + reader.GetValue(0).ToString().Trim();
-                        txttrans.Text = txttrans.Text + ", " + reader.GetValue(1).ToString().Trim();
-                        txtrch.Text = txtrch.Text + ", " + reader.GetValue(2).ToString().Trim();
+                        txttrans.Text = AgregarSinRepetir(txttrans.Text, reader.GetValue(1).ToString().Trim());
+                        txtrch.Text = AgregarSinRepetir(txtrch.Text, reader.GetValue(2).ToString().Trim());
                     }
                     prov_clave = reader.GetValue(6).ToString().Trim();
                     txtclaveprov.Text = prov_clave;
@@ -917,6 +917,22 @@ namespace Recepcion_Bascula
         //al dar doble click trae los datos del flete, los datos se encuentra en Internet
         private void listBox1_DoubleClick(object sender, EventArgs e)
         {
+            // FIX BUG-07: con "Agregar mas de un flete" activo, un segundo doble clic sobre un flete ya cargado
+            // volvía a agregar sus filas a la cuadrícula (cantidad y productos duplicados en el ticket y en
+            // tb_mstr_bascula) y repetía rancho/transportista/folio. Se ignora si el flete ya está en la cuadrícula.
+            if (CBmasFletes.Checked && listBox1.SelectedItem != null)
+            {
+                string fleteSel = listBox1.SelectedItem.ToString().Trim();
+                foreach (DataGridViewRow fila in DGV1.Rows)
+                {
+                    if (Convert.ToString(fila.Cells["folio"].Value).Trim() == fleteSel)
+                    {
+                        MessageBox.Show("El flete " + fleteSel + " ya fue agregado a este ticket.", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                }
+            }
+
             cargar_unidades(2);
             consulta = "N";
             aux_opcion = "I";
@@ -950,7 +966,7 @@ namespace Recepcion_Bascula
                 if (CBmasFletes.Checked != true)
                     txtregent.Text = numflete;
                 else
-                    txtregent.Text = txtregent.Text + ", " + numflete;
+                    txtregent.Text = AgregarSinRepetir(txtregent.Text, numflete);
 
                 if (numflete.Trim() != "")
                     btnimpticket.Enabled = true;
@@ -989,8 +1005,8 @@ namespace Recepcion_Bascula
                     else
                     {
                         txtobs.Text = txtobs.Text + ", " + reader.GetValue(0).ToString().Trim();
-                        txttrans.Text = txttrans.Text + ", " + reader.GetValue(1).ToString().Trim();
-                        txtrch.Text = txtrch.Text + ", " + reader.GetValue(2).ToString().Trim();
+                        txttrans.Text = AgregarSinRepetir(txttrans.Text, reader.GetValue(1).ToString().Trim());
+                        txtrch.Text = AgregarSinRepetir(txtrch.Text, reader.GetValue(2).ToString().Trim());
                     }
                     prov_clave = reader.GetValue(6).ToString().Trim();
                     txtclaveprov.Text = prov_clave;
@@ -3202,6 +3218,69 @@ namespace Recepcion_Bascula
             }
         }
 
+        // Recorta un texto a la longitud de su columna en SQL Server (evita error 8152 "los datos se truncarían").
+        private static string RecortarTexto(string valor, int max)
+        {
+            valor = (valor ?? "").Trim();
+            return valor.Length > max ? valor.Substring(0, max) : valor;
+        }
+
+        // Agrega un elemento a una lista separada por ", " sin repetirlo y sin dejar coma inicial.
+        private static string AgregarSinRepetir(string actual, string nuevo)
+        {
+            nuevo = (nuevo ?? "").Trim();
+            actual = (actual ?? "").Trim().Trim(',').Trim();
+            if (nuevo == "") return actual;
+            if (actual == "") return nuevo;
+            foreach (string item in actual.Split(','))
+                if (item.Trim().Equals(nuevo, StringComparison.OrdinalIgnoreCase))
+                    return actual;
+            return actual + ", " + nuevo;
+        }
+
+        // ===== Transaccion del guardado de un ticket nuevo =====
+        // SQL Server (encabezado + detalle) y MySQL (fletes) se confirman juntos al final; si algo falla se revierte todo.
+        private SqlTransaction txBas;
+        private MySqlTransaction txMy;
+
+        private void AbrirTxBascula()
+        {
+            if (thisConnection.State != System.Data.ConnectionState.Open) thisConnection.Open();
+            txBas = thisConnection.BeginTransaction();
+        }
+
+        // Dentro de la transaccion estos metodos reemplazan a Open/Close para no cortarla.
+        private void CxOpen() { if (thisConnection.State != System.Data.ConnectionState.Open) thisConnection.Open(); }
+        private void CxClose() { if (txBas == null) thisConnection.Close(); }
+        private SqlCommand CmdTx() { SqlCommand c = thisConnection.CreateCommand(); c.Transaction = txBas; return c; }
+
+        private void MyOpen()
+        {
+            if (mySqlConn.State != System.Data.ConnectionState.Open) mySqlConn.Open();
+            if (txMy == null) txMy = mySqlConn.BeginTransaction();
+        }
+        private void MyClose() { if (txMy == null) mySqlConn.Close(); }
+        private MySqlCommand CmdMy() { MySqlCommand c = mySqlConn.CreateCommand(); c.Transaction = txMy; return c; }
+
+        private void CommitirTxGuardado()
+        {
+            if (txMy != null) { txMy.Commit(); txMy = null; }
+            if (mySqlConn.State == System.Data.ConnectionState.Open) mySqlConn.Close();
+            if (txBas != null) { txBas.Commit(); txBas = null; }
+            if (thisConnection.State == System.Data.ConnectionState.Open) thisConnection.Close();
+        }
+
+        private void DescartarTxGuardado()
+        {
+            try { if (txMy != null) txMy.Rollback(); } catch { }
+            txMy = null;
+            try { if (mySqlConn.State == System.Data.ConnectionState.Open) mySqlConn.Close(); } catch { }
+            try { if (txBas != null) txBas.Rollback(); } catch { }
+            txBas = null;
+            try { if (thisConnection.State == System.Data.ConnectionState.Open) thisConnection.Close(); } catch { }
+        }
+
+
         private void btnGuardar_Click(object sender, EventArgs e)
         {
             #region VALIDACIONES GENERALES
@@ -3266,6 +3345,14 @@ namespace Recepcion_Bascula
             peso_bruto = Convert.ToDouble(txtpesobruto.Text);
             tara = Convert.ToDouble(txttara.Text);
             peso_neto = Convert.ToDouble(txtpesoneto.Text);
+
+            // FIX BUG-06: suma_prod, productos y unities son estáticos y solo se limpiaban al guardar con éxito.
+            // Si un intento anterior terminaba en return (validación, "No" en un aviso o error SQL), el siguiente clic
+            // en Guardar los acumulaba de nuevo (productos/unidades duplicados, cantidad inflada) hasta provocar el
+            // error 8152 "Los datos de cadena o binarios se truncarían" y arrastrar datos a otros tickets.
+            suma_prod = 0;
+            productos = "";
+            unities = "";
 
             if (DGV1.Rows.Count > 0)
             {
@@ -3401,407 +3488,71 @@ namespace Recepcion_Bascula
                     }
 
 
-                    #region si el flete es de Internet
-                    if (aux_opcion == "I")
+                    // TRANSACCION: encabezado + detalle (SQL Server) y fletes (MySQL) se confirman juntos al final o se revierten por completo.
+                    AbrirTxBascula();
+                    try
                     {
-                        #region un solo registro de báscula con más de un flete
-                        if (CBmasFletes.Checked == true)
+                        #region si el flete es de Internet
+                        if (aux_opcion == "I")
                         {
-                            try
+                            #region un solo registro de báscula con más de un flete
+                            if (CBmasFletes.Checked == true)
                             {
-                                if (cont > 1)
-                                {
-                                    txtregent.Text = " ";
-                                    if (txttrans.Text.Length > 99)
-                                        txttrans.Text = txttrans.Text.Substring(0, 90);
-                                }
-                                fecha = DateTime.Now;
-                                txtregent.Text = "";
-                                thisConnection.Open();
-                                string insertarSql = "DECLARE @Error INT BEGIN TRAN " +
-                                                     "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
-                                                     "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
-                                                     "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, " +
-                                                     "@aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, " +
-                                                     "@aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
-                                                     "SET @Error = @@ERROR IF( @Error <> 0) GOTO TratarError COMMIT TRAN TratarError: " +
-                                                     "IF @@Error<>0 BEGIN PRINT 'ha ocurrido un error' ROLLBACK TRAN END";
-                                //string insertarSql = "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula) VALUES "+
-                                //                     "('" + fecha.ToString().Substring(0,18) + "', '" + vehiculo +"', '" + txtregent.Text + "', '" + txttrans.Text + "', '" + txtrch.Text + "', " + suma_prod + ", '"+ unities + "', '" + productos + "', '" + txtobs.Text + "', '" + clasificacion + "', " + peso_entrada + ", "+ peso_bruto + ", " +tara + ", '" + txtregent.Text + "', 'P', '" + bas_clave + "') SELECT SCOPE_IDENTITY()";
-                                cmnd1 = new SqlCommand(insertarSql, thisConnection);
-                                //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
-                                cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_folio", numflete);
-                                cmnd1.Parameters.AddWithValue("@aux_transportista", txttrans.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_rancho", txtrch.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
-                                cmnd1.Parameters.AddWithValue("@aux_unidad", unities.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_producto", productos.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
-                                cmnd1.Parameters.AddWithValue("@aux_tara", tara);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
-                                cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text.Trim().Replace(", ", ""));
-                                cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
-                                cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
-                                cmnd1.Parameters.AddWithValue("@hay_error", hay);
-                                cmnd1.Parameters.AddWithValue("@error_comenta", txtIndError.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
-                                cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
-                                //reader1 = cmnd1.ExecuteReader();
-                                //id_ticket = Convert.ToInt32(txtticket.Text);
-                                id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
-                                //id_ticket = 1;
-                                reader1.Dispose();
-
-                                thisConnection.Close();
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 1 (un solo registro de báscula con más de un flete)", "SIPGAB");
-                                thisConnection.Open();
-
-
-                                //inserta en tb_det_recepcion_bascula
-                                for (int i = 0; i < DGV1.Rows.Count; i++)
-                                {
-                                    string rc = Convert.ToString(DGV1.Rows[i].Cells["ranch"].Value).Trim();
-                                    string[] rch = rc.Split('-');
-                                    foreach (DataRow dr in ranchos.Select("prov_clave = '" + prov_clave + "' and rch_clave = '" + rch[0].ToString().Trim() + "'"))
-                                    {
-                                        rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
-                                    }
-
-                                    cmnd1 = thisConnection.CreateCommand();
-                                    cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto, tara, " +
-                                                      "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, flete, prov_clave, rch_clave, " +
-                                                      "num_prod, rpt_recibo) values " +
-                                                      "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value).Trim() + "', " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
-                                                      "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
-                                                      "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells["vari"].Value).Trim() + "', " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P', " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", " +
-                                                      "'" + prov_clave + "', '" + rch_clave + "', " + Convert.ToInt32((i + 1)) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
-                                    reader1 = cmnd1.ExecuteReader();
-                                    reader1.Dispose();
-                                }
-                                thisConnection.Close();
-
-                                thisConnection.Close();
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet DETALLE QUERY 2 (un solo registro de báscula con más de un flete)", "SIPGAB");
-                                thisConnection.Open();
-                            }
-                            catch (SqlException ex)
-                            {
-                                thisConnection.Close();
-                                Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
-                                Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
-                                MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                return;
-                            }
-
-                            for (int i = 0; i < DGV1.Rows.Count; i++)
-                            {
-                                // FIX BUG-01: Blindar contra 'connection already open'
-                                // Si la conexión mySqlConn quedó abierta por un fallo previo,
-                                // mySqlConn.Open() truena y se aborta la liberación del flete.
-
-                                if (mySqlConn.State == System.Data.ConnectionState.Open) mySqlConn.Close();
                                 try
                                 {
-                                    mySqlConn.Open();
-                                    cmnd = mySqlConn.CreateCommand();
-                                    //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
-                                    cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " " +
-                                                       "and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
-                                    reader = cmnd.ExecuteReader();
-                                    reader.Dispose();
-
-                                    //for (int i = 0; i < DGV1.Rows.Count; i++)
-                                    //{
-                                    peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
-                                    tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
-                                    cmnd = mySqlConn.CreateCommand();
-                                    cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
-                                                       "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
-                                                       "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
-                                                       "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
-                                                       "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells[16].Value) + "' and " +
-                                                       "id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " and " +
-                                                       "id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
-                                    reader = cmnd.ExecuteReader();
-                                    reader.Dispose();
-                                    //}
-
-
-
-
-                                    cmnd = mySqlConn.CreateCommand();
-                                    // FIX BUG-05: usar id_ticket (SCOPE_IDENTITY real) en vez de txtticket.Text (folio precalculado en Alta)
-                                    // para que el ticket_bascula grabado coincida siempre con el id_ticket real de tb_mstr_recepcion_bascula
-                                    // y tb_det_recepcion_bascula, evitando inconsistencias con Recepción de Materia Prima.
-                                    cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, " +
-                                                        "lugar, error, error_comenta) values " +
-                                                    "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
-                                    reader = cmnd.ExecuteReader();
-                                    reader.Dispose();
-                                    mySqlConn.Close();
-
-
-
-                                    lbindrev.Visible = false;
-                                    lbIndError.Visible = false;
-                                    CBIndRev.Visible = false;
-                                    CBIndRev.SelectedIndex = 0;
-                                    txtIndError.Visible = false;
-                                }
-                                catch (MySqlException ex)
-                                {
-                                    mySqlConn.Close();
-                                    MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                    return;
-                                }
-                            }//for
-                            Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 3 MOVIMIENTOS DE MYSQL (un solo registro de báscula con más de un flete)", "SIPGAB");
-                        }
-                        #endregion
-
-                        #region un solo registro de báscula con un solo flete
-                        else
-                        {
-                            try
-                            {
-                                fecha = DateTime.Now;
-
-                                thisConnection.Open();
-                                string insertarSql = "DECLARE @Error INT BEGIN TRAN " +
-                                                     "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
-                                                     "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
-                                                     "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, " +
-                                                     "@aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, " +
-                                                     "@aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
-                                                     "SET @Error = @@ERROR IF( @Error <> 0) GOTO TratarError COMMIT TRAN TratarError: " +
-                                                     "IF @@Error<>0 BEGIN PRINT 'ha ocurrido un error' ROLLBACK TRAN END";
-                                //string insertarSql = "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula) VALUES "+
-                                //                     "('" + fecha.ToString().Substring(0,18) + "', '" + vehiculo +"', '" + txtregent.Text + "', '" + txttrans.Text + "', '" + txtrch.Text + "', " + suma_prod + ", '"+ unities + "', '" + productos + "', '" + txtobs.Text + "', '" + clasificacion + "', " + peso_entrada + ", "+ peso_bruto + ", " +tara + ", '" + txtregent.Text + "', 'P', '" + bas_clave + "') SELECT SCOPE_IDENTITY()";
-                                cmnd1 = new SqlCommand(insertarSql, thisConnection);
-                                //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
-                                cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_folio", numflete.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_transportista", txttrans.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_rancho", txtrch.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
-                                cmnd1.Parameters.AddWithValue("@aux_unidad", unities.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_producto", productos.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
-                                cmnd1.Parameters.AddWithValue("@aux_tara", tara);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
-                                cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
-                                cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
-                                cmnd1.Parameters.AddWithValue("@hay_error", hay);
-                                cmnd1.Parameters.AddWithValue("@error_comenta", txtIndError.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
-                                cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
-                                //reader1 = cmnd1.ExecuteReader();
-                                //id_ticket = Convert.ToInt32(txtticket.Text);
-                                id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
-                                //id_ticket = 1;
-                                reader1.Dispose();
-
-                                thisConnection.Close();
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 5 (un solo registro de báscula con un solo flete)", "SIPGAB");
-                                thisConnection.Open();
-
-                                //inserta en tb_det_recepcion_bascula
-                                for (int i = 0; i < DGV1.Rows.Count; i++)
-                                {
-                                    string rc = Convert.ToString(DGV1.Rows[i].Cells["ranch"].Value).Trim();
-                                    string[] rch = rc.Split('-');
-                                    foreach (DataRow dr in ranchos.Select("prov_clave = '" + prov_clave + "' and rch_clave = '" + rch[0].ToString().Trim() + "'"))
+                                    if (cont > 1)
                                     {
-                                        rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
+                                        txtregent.Text = " ";
+                                        if (txttrans.Text.Length > 99)
+                                            txttrans.Text = txttrans.Text.Substring(0, 90);
                                     }
-                                    cmnd1 = thisConnection.CreateCommand();
-                                    cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto , tara, " +
-                                                      "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, prov_clave, rch_clave, " +
-                                                      "num_prod, flete, rpt_recibo) values " +
-                                                      "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value).Trim() + "', " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
-                                                      "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
-                                                      "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells["vari"].Value).Trim() + "', " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P', '" + prov_clave + "', '" + rch_clave + "', " + Convert.ToInt32((i + 1)) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[17].Value) + "', " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
-                                    reader1 = cmnd1.ExecuteReader();
-                                    reader1.Dispose();
-                                }
-                                thisConnection.Close();
+                                    fecha = DateTime.Now;
+                                    txtregent.Text = "";
+                                    CxOpen();
+                                    string insertarSql = "" +
+                                                         "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
+                                                         "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
+                                                         "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, " +
+                                                         "@aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, " +
+                                                         "@aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
+                                                         "";
+                                    //string insertarSql = "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula) VALUES "+
+                                    //                     "('" + fecha.ToString().Substring(0,18) + "', '" + vehiculo +"', '" + txtregent.Text + "', '" + txttrans.Text + "', '" + txtrch.Text + "', " + suma_prod + ", '"+ unities + "', '" + productos + "', '" + txtobs.Text + "', '" + clasificacion + "', " + peso_entrada + ", "+ peso_bruto + ", " +tara + ", '" + txtregent.Text + "', 'P', '" + bas_clave + "') SELECT SCOPE_IDENTITY()";
+                                    cmnd1 = new SqlCommand(insertarSql, thisConnection, txBas);
+                                    //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
+                                    cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_folio", RecortarTexto(numflete, 10));
+                                    cmnd1.Parameters.AddWithValue("@aux_transportista", RecortarTexto(txttrans.Text.Trim(), 100));
+                                    cmnd1.Parameters.AddWithValue("@aux_rancho", RecortarTexto(txtrch.Text.Trim(), 50));
+                                    cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
+                                    cmnd1.Parameters.AddWithValue("@aux_unidad", unities.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_producto", productos.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
+                                    cmnd1.Parameters.AddWithValue("@aux_tara", tara);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
+                                    cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text.Trim().Replace(", ", ""));
+                                    cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
+                                    cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
+                                    cmnd1.Parameters.AddWithValue("@hay_error", hay);
+                                    cmnd1.Parameters.AddWithValue("@error_comenta", RecortarTexto(txtIndError.Text.Trim(), 120));
+                                    cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
+                                    cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
+                                    //reader1 = cmnd1.ExecuteReader();
+                                    //id_ticket = Convert.ToInt32(txtticket.Text);
+                                    id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
+                                    //id_ticket = 1;
+                                    if (reader1 != null) reader1.Dispose();
 
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 6 DET_RECEPCION_BASCULA(un solo registro de báscula con un solo flete)", "SIPGAB");
-                            }
-                            catch (SqlException ex)
-                            {
-                                thisConnection.Close();
-                                Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
-                                Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
-                                MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                return;
-                            }
+                                    CxClose();
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 1 (un solo registro de báscula con más de un flete)", "SIPGAB");
+                                    CxOpen();
 
-                            // FIX BUG-01: Blindar contra 'connection already open'
-                            if (mySqlConn.State == System.Data.ConnectionState.Open) mySqlConn.Close();
-                            try
-                            {
-                                mySqlConn.Open();
-                                cmnd = mySqlConn.CreateCommand();
-                                //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
-                                cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + id_ticket + "', " +
-                                                   "recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', " +
-                                                   "hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero + " and id_proveedor = '" + txtclaveprov.Text + "'";
-                                reader = cmnd.ExecuteReader();
-                                reader.Dispose();
 
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 6 ACTUALIZACION MYSQL FLETE(un solo registro de báscula con un solo flete)", "SIPGAB");
-
-                                for (int i = 0; i < DGV1.Rows.Count; i++)
-                                {
-                                    peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
-                                    tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
-                                    cmnd = mySqlConn.CreateCommand();
-                                    cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
-                                                       "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
-                                                       "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
-                                                       "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
-                                                       "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells[16].Value) + "' and id_flete = " + numero + " " +
-                                                       "and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
-                                    reader = cmnd.ExecuteReader();
-                                    reader.Dispose();
-                                }
-
-                                cmnd = mySqlConn.CreateCommand();
-                                cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
-                                                "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
-                                reader = cmnd.ExecuteReader();
-                                reader.Dispose();
-                                mySqlConn.Close();
-
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 6 ACTUALIZACION MYSQL MSTR BASCULA (un solo registro de báscula con un solo flete)", "SIPGAB");
-                                lbindrev.Visible = false;
-                                lbIndError.Visible = false;
-                                CBIndRev.Visible = false;
-                                CBIndRev.SelectedIndex = 0;
-                                txtIndError.Visible = false;
-
-                            }
-                            catch (MySqlException ex)
-                            {
-                                mySqlConn.Close();
-                                Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
-                                Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
-                                MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                return;
-                            }
-                        }
-                        #endregion
-                    }
-                    #endregion
-
-                    #region si el flete es de vigilancia
-                    if ((aux_opcion == "V") || (aux_opcion.Trim() == ""))
-                    {
-                        #region cuando es un solo flete
-                        if (CBmasFletes.Checked == false)
-                        {
-                            try
-                            {
-                                fecha = DateTime.Now;
-                                productos = productos.Replace("'", "''");
-                                if (cont > 1)
-                                {
-                                    txtregent.Text = " ";
-                                    if (txttrans.Text.Length > 99)
-                                        txttrans.Text = txttrans.Text.Substring(0, 90);
-                                }
-
-                                thisConnection.Open();
-                                string insertarSql = "DECLARE @Error INT BEGIN TRAN " +
-                                                     "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
-                                                     "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
-                                                     "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, " +
-                                                     "@aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, " +
-                                                     "@aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
-                                                     "SET @Error = @@ERROR IF( @Error <> 0) GOTO TratarError COMMIT TRAN TratarError: " +
-                                                     "IF @@Error<>0 BEGIN PRINT 'ha ocurrido un error' ROLLBACK TRAN END";
-                                //string insertarSql = "DECLARE @Error INT BEGIN TRAN INSERT INTO tb_mstr_recepcion_bascula (id_ticket,fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta) VALUES (@aux_id_ticket, @aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, @aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, @aux_estatus, @id_bascula, @error, @error_comenta) SELECT SCOPE_IDENTITY() AS id_ticket " +
-                                //                     "SET @Error = @@ERROR IF( @Error <> 0) GOTO TratarError COMMIT TRAN TratarError: " +
-                                //                     "IF @@Error<>0 BEGIN PRINT 'ha ocurrido un error' ROLLBACK TRAN END";
-                                cmnd1 = new SqlCommand(insertarSql, thisConnection);
-                                //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
-                                cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo);
-                                cmnd1.Parameters.AddWithValue("@aux_folio", txtregent.Text);
-                                cmnd1.Parameters.AddWithValue("@aux_transportista", txttrans.Text);
-                                cmnd1.Parameters.AddWithValue("@aux_rancho", txtrch.Text);
-                                cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
-                                cmnd1.Parameters.AddWithValue("@aux_unidad", unities);
-                                cmnd1.Parameters.AddWithValue("@aux_producto", productos);
-                                cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text);
-                                cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
-                                cmnd1.Parameters.AddWithValue("@aux_tara", tara);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
-                                cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text.Replace(",", ""));
-                                cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
-                                cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
-                                cmnd1.Parameters.AddWithValue("@hay_error", hay);
-                                cmnd1.Parameters.AddWithValue("@error_comenta", txtIndError.Text);
-                                cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
-                                cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
-                                id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
-                                //reader1 = cmnd1.ExecuteReader();
-                                //id_ticket = Convert.ToInt32(txtticket.Text);
-                                reader1.Dispose();
-
-                                thisConnection.Close();
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 1 (cuando es un solo flete)", "SIPGAB");
-                                thisConnection.Open();
-
-                                //inserta en tb_det_recepcion_bascula
-                                #region
-                                //for (int i = 0; i < DGV1.Rows.Count; i++)
-                                //{
-                                //    cmnd1 = thisConnection.CreateCommand();
-                                //    cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, tara, peso_bruto, " +
-                                //                      "peso_neto, id_tabla, tabla, " +
-                                //                      "num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus) values " +
-                                //                      "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value).Trim() + "', " +
-                                //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
-                                //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
-                                //                      "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
-                                //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
-                                //                      "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
-                                //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[13].Value).Trim() + "', " +
-                                //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P')";
-                                //    reader1 = cmnd1.ExecuteReader();
-                                //    reader1.Dispose();
-                                //}
-                                #endregion
-
-                                if (DGV1.Rows.Count > 0)
-                                {
+                                    //inserta en tb_det_recepcion_bascula
                                     for (int i = 0; i < DGV1.Rows.Count; i++)
                                     {
                                         string rc = Convert.ToString(DGV1.Rows[i].Cells["ranch"].Value).Trim();
@@ -3810,7 +3561,515 @@ namespace Recepcion_Bascula
                                         {
                                             rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
                                         }
-                                        cmnd1 = thisConnection.CreateCommand();
+
+                                        cmnd1 = CmdTx();
+                                        cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto, tara, " +
+                                                          "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, flete, prov_clave, rch_clave, " +
+                                                          "num_prod, rpt_recibo) values " +
+                                                          "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value).Trim() + "', " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
+                                                          "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
+                                                          "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells["vari"].Value).Trim() + "', " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P', " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", " +
+                                                          "'" + prov_clave + "', '" + rch_clave + "', " + Convert.ToInt32((i + 1)) + ", " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
+                                        reader1 = cmnd1.ExecuteReader();
+                                        if (reader1 != null) reader1.Dispose();
+                                    }
+                                    CxClose();
+
+                                    CxClose();
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet DETALLE QUERY 2 (un solo registro de báscula con más de un flete)", "SIPGAB");
+                                    CxOpen();
+                                }
+                                catch (SqlException ex)
+                                {
+                                    CxClose();
+                                    Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
+                                    Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
+                                    MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                    return;
+                                }
+
+                                for (int i = 0; i < DGV1.Rows.Count; i++)
+                                {
+                                    // FIX BUG-01: Blindar contra 'connection already open'
+                                    // Si la conexión mySqlConn quedó abierta por un fallo previo,
+                                    // mySqlConn.Open() truena y se aborta la liberación del flete.
+
+                                    if (mySqlConn.State == System.Data.ConnectionState.Open) MyClose();
+                                    try
+                                    {
+                                        MyOpen();
+                                        cmnd = CmdMy();
+                                        //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
+                                        cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " " +
+                                                           "and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
+                                        reader = cmnd.ExecuteReader();
+                                        reader.Dispose();
+
+                                        //for (int i = 0; i < DGV1.Rows.Count; i++)
+                                        //{
+                                        peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
+                                        tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
+                                        cmnd = CmdMy();
+                                        cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
+                                                           "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
+                                                           "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
+                                                           "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
+                                                           "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells[16].Value) + "' and " +
+                                                           "id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " and " +
+                                                           "id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
+                                        reader = cmnd.ExecuteReader();
+                                        reader.Dispose();
+                                        //}
+
+
+
+
+                                        cmnd = CmdMy();
+                                        // FIX BUG-05: usar id_ticket (SCOPE_IDENTITY real) en vez de txtticket.Text (folio precalculado en Alta)
+                                        // para que el ticket_bascula grabado coincida siempre con el id_ticket real de tb_mstr_recepcion_bascula
+                                        // y tb_det_recepcion_bascula, evitando inconsistencias con Recepción de Materia Prima.
+                                        cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, " +
+                                                            "lugar, error, error_comenta) values " +
+                                                        "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                        reader = cmnd.ExecuteReader();
+                                        reader.Dispose();
+                                        MyClose();
+
+
+
+                                        lbindrev.Visible = false;
+                                        lbIndError.Visible = false;
+                                        CBIndRev.Visible = false;
+                                        CBIndRev.SelectedIndex = 0;
+                                        txtIndError.Visible = false;
+                                    }
+                                    catch (MySqlException ex)
+                                    {
+                                        MyClose();
+                                        MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                        return;
+                                    }
+                                }//for
+                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 3 MOVIMIENTOS DE MYSQL (un solo registro de báscula con más de un flete)", "SIPGAB");
+                            }
+                            #endregion
+
+                            #region un solo registro de báscula con un solo flete
+                            else
+                            {
+                                try
+                                {
+                                    fecha = DateTime.Now;
+
+                                    CxOpen();
+                                    string insertarSql = "" +
+                                                         "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
+                                                         "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
+                                                         "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, " +
+                                                         "@aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, " +
+                                                         "@aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
+                                                         "";
+                                    //string insertarSql = "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula) VALUES "+
+                                    //                     "('" + fecha.ToString().Substring(0,18) + "', '" + vehiculo +"', '" + txtregent.Text + "', '" + txttrans.Text + "', '" + txtrch.Text + "', " + suma_prod + ", '"+ unities + "', '" + productos + "', '" + txtobs.Text + "', '" + clasificacion + "', " + peso_entrada + ", "+ peso_bruto + ", " +tara + ", '" + txtregent.Text + "', 'P', '" + bas_clave + "') SELECT SCOPE_IDENTITY()";
+                                    cmnd1 = new SqlCommand(insertarSql, thisConnection, txBas);
+                                    //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
+                                    cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_folio", RecortarTexto(numflete.Trim(), 10));
+                                    cmnd1.Parameters.AddWithValue("@aux_transportista", RecortarTexto(txttrans.Text.Trim(), 100));
+                                    cmnd1.Parameters.AddWithValue("@aux_rancho", RecortarTexto(txtrch.Text.Trim(), 50));
+                                    cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
+                                    cmnd1.Parameters.AddWithValue("@aux_unidad", unities.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_producto", productos.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
+                                    cmnd1.Parameters.AddWithValue("@aux_tara", tara);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
+                                    cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
+                                    cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
+                                    cmnd1.Parameters.AddWithValue("@hay_error", hay);
+                                    cmnd1.Parameters.AddWithValue("@error_comenta", RecortarTexto(txtIndError.Text.Trim(), 120));
+                                    cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
+                                    cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
+                                    //reader1 = cmnd1.ExecuteReader();
+                                    //id_ticket = Convert.ToInt32(txtticket.Text);
+                                    id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
+                                    //id_ticket = 1;
+                                    if (reader1 != null) reader1.Dispose();
+
+                                    CxClose();
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 5 (un solo registro de báscula con un solo flete)", "SIPGAB");
+                                    CxOpen();
+
+                                    //inserta en tb_det_recepcion_bascula
+                                    for (int i = 0; i < DGV1.Rows.Count; i++)
+                                    {
+                                        string rc = Convert.ToString(DGV1.Rows[i].Cells["ranch"].Value).Trim();
+                                        string[] rch = rc.Split('-');
+                                        foreach (DataRow dr in ranchos.Select("prov_clave = '" + prov_clave + "' and rch_clave = '" + rch[0].ToString().Trim() + "'"))
+                                        {
+                                            rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
+                                        }
+                                        cmnd1 = CmdTx();
+                                        cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto , tara, " +
+                                                          "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, prov_clave, rch_clave, " +
+                                                          "num_prod, flete, rpt_recibo) values " +
+                                                          "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value).Trim() + "', " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
+                                                          "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
+                                                          "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells["vari"].Value).Trim() + "', " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P', '" + prov_clave + "', '" + rch_clave + "', " + Convert.ToInt32((i + 1)) + ", " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells[17].Value) + "', " +
+                                                          "'" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
+                                        reader1 = cmnd1.ExecuteReader();
+                                        if (reader1 != null) reader1.Dispose();
+                                    }
+                                    CxClose();
+
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 6 DET_RECEPCION_BASCULA(un solo registro de báscula con un solo flete)", "SIPGAB");
+                                }
+                                catch (SqlException ex)
+                                {
+                                    CxClose();
+                                    Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
+                                    Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
+                                    MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                    return;
+                                }
+
+                                // FIX BUG-01: Blindar contra 'connection already open'
+                                if (mySqlConn.State == System.Data.ConnectionState.Open) MyClose();
+                                try
+                                {
+                                    MyOpen();
+                                    cmnd = CmdMy();
+                                    //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
+                                    cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', ticket_bascula = '" + id_ticket + "', " +
+                                                       "recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', " +
+                                                       "hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero + " and id_proveedor = '" + txtclaveprov.Text + "'";
+                                    reader = cmnd.ExecuteReader();
+                                    reader.Dispose();
+
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 6 ACTUALIZACION MYSQL FLETE(un solo registro de báscula con un solo flete)", "SIPGAB");
+
+                                    for (int i = 0; i < DGV1.Rows.Count; i++)
+                                    {
+                                        peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
+                                        tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
+                                        cmnd = CmdMy();
+                                        cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
+                                                           "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
+                                                           "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
+                                                           "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
+                                                           "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells[16].Value) + "' and id_flete = " + numero + " " +
+                                                           "and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
+                                        reader = cmnd.ExecuteReader();
+                                        reader.Dispose();
+                                    }
+
+                                    cmnd = CmdMy();
+                                    cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
+                                                    "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                    reader = cmnd.ExecuteReader();
+                                    reader.Dispose();
+                                    MyClose();
+
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de Internet QUERY 6 ACTUALIZACION MYSQL MSTR BASCULA (un solo registro de báscula con un solo flete)", "SIPGAB");
+                                    lbindrev.Visible = false;
+                                    lbIndError.Visible = false;
+                                    CBIndRev.Visible = false;
+                                    CBIndRev.SelectedIndex = 0;
+                                    txtIndError.Visible = false;
+
+                                }
+                                catch (MySqlException ex)
+                                {
+                                    MyClose();
+                                    Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
+                                    Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
+                                    MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                    return;
+                                }
+                            }
+                            #endregion
+                        }
+                        #endregion
+
+                        #region si el flete es de vigilancia
+                        if ((aux_opcion == "V") || (aux_opcion.Trim() == ""))
+                        {
+                            #region cuando es un solo flete
+                            if (CBmasFletes.Checked == false)
+                            {
+                                try
+                                {
+                                    fecha = DateTime.Now;
+                                    productos = productos.Replace("'", "''");
+                                    if (cont > 1)
+                                    {
+                                        txtregent.Text = " ";
+                                        if (txttrans.Text.Length > 99)
+                                            txttrans.Text = txttrans.Text.Substring(0, 90);
+                                    }
+
+                                    CxOpen();
+                                    string insertarSql = "" +
+                                                         "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
+                                                         "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
+                                                         "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, " +
+                                                         "@aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, " +
+                                                         "@aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
+                                                         "";
+                                    //string insertarSql = "DECLARE @Error INT BEGIN TRAN INSERT INTO tb_mstr_recepcion_bascula (id_ticket,fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta) VALUES (@aux_id_ticket, @aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, @aux_unidad, @aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, @id_entrada, @aux_estatus, @id_bascula, @error, @error_comenta) SELECT SCOPE_IDENTITY() AS id_ticket " +
+                                    //                     "SET @Error = @@ERROR IF( @Error <> 0) GOTO TratarError COMMIT TRAN TratarError: " +
+                                    //                     "IF @@Error<>0 BEGIN PRINT 'ha ocurrido un error' ROLLBACK TRAN END";
+                                    cmnd1 = new SqlCommand(insertarSql, thisConnection, txBas);
+                                    //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
+                                    cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo);
+                                    cmnd1.Parameters.AddWithValue("@aux_folio", RecortarTexto(txtregent.Text, 10));
+                                    cmnd1.Parameters.AddWithValue("@aux_transportista", RecortarTexto(txttrans.Text, 100));
+                                    cmnd1.Parameters.AddWithValue("@aux_rancho", RecortarTexto(txtrch.Text, 50));
+                                    cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
+                                    cmnd1.Parameters.AddWithValue("@aux_unidad", unities);
+                                    cmnd1.Parameters.AddWithValue("@aux_producto", productos);
+                                    cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text);
+                                    cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
+                                    cmnd1.Parameters.AddWithValue("@aux_tara", tara);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
+                                    cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text.Replace(",", ""));
+                                    cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
+                                    cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
+                                    cmnd1.Parameters.AddWithValue("@hay_error", hay);
+                                    cmnd1.Parameters.AddWithValue("@error_comenta", RecortarTexto(txtIndError.Text, 120));
+                                    cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
+                                    cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
+                                    id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
+                                    //reader1 = cmnd1.ExecuteReader();
+                                    //id_ticket = Convert.ToInt32(txtticket.Text);
+                                    if (reader1 != null) reader1.Dispose();
+
+                                    CxClose();
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 1 (cuando es un solo flete)", "SIPGAB");
+                                    CxOpen();
+
+                                    //inserta en tb_det_recepcion_bascula
+                                    #region
+                                    //for (int i = 0; i < DGV1.Rows.Count; i++)
+                                    //{
+                                    //    cmnd1 = thisConnection.CreateCommand();
+                                    //    cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, tara, peso_bruto, " +
+                                    //                      "peso_neto, id_tabla, tabla, " +
+                                    //                      "num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus) values " +
+                                    //                      "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value).Trim() + "', " +
+                                    //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
+                                    //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
+                                    //                      "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
+                                    //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
+                                    //                      "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
+                                    //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[13].Value).Trim() + "', " +
+                                    //                      "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P')";
+                                    //    reader1 = cmnd1.ExecuteReader();
+                                    //    reader1.Dispose();
+                                    //}
+                                    #endregion
+
+                                    if (DGV1.Rows.Count > 0)
+                                    {
+                                        for (int i = 0; i < DGV1.Rows.Count; i++)
+                                        {
+                                            string rc = Convert.ToString(DGV1.Rows[i].Cells["ranch"].Value).Trim();
+                                            string[] rch = rc.Split('-');
+                                            foreach (DataRow dr in ranchos.Select("prov_clave = '" + prov_clave + "' and rch_clave = '" + rch[0].ToString().Trim() + "'"))
+                                            {
+                                                rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
+                                            }
+                                            cmnd1 = CmdTx();
+                                            cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto, tara, " +
+                                                              "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, prov_clave, rch_clave, " +
+                                                              "num_prod, flete, rpt_recibo) values " +
+                                                              "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "', " +
+                                                              "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
+                                                              "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
+                                                              "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
+                                                              "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
+                                                              "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
+                                                              "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells["Column17"].Value).Trim() + "', " +
+                                                              "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P', '" + prov_clave + "', '" + rch_clave + "', " +
+                                                              "" + Convert.ToInt32((i + 1)) + ", '" + Convert.ToString(DGV1.Rows[i].Cells[17].Value) + "', " +
+                                                              "'" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
+                                            reader1 = cmnd1.ExecuteReader();
+                                            if (reader1 != null) reader1.Dispose();
+                                        }
+                                    }
+
+                                    CxClose();
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia DETALLE QUERY 2 (cuando es un solo flete)", "SIPGAB");
+                                    CxOpen();
+
+                                    cmnd1 = CmdTx();
+                                    cmnd1.CommandText = "SELECT COUNT(*) FROM tb_mstr_registros_vigilancia WHERE id_entrada = " + Convert.ToInt32(txtregent.Text);
+                                    int existe = Convert.ToInt32(cmnd1.ExecuteScalar());
+                                    if (reader1 != null) reader1.Dispose();
+
+                                    if (existe > 0)
+                                    {
+                                        cmnd1 = CmdTx();
+                                        cmnd1.CommandText = "UPDATE tb_mstr_registros_vigilancia SET registro_bascula = 'S' WHERE id_entrada = " + Convert.ToInt32(txtregent.Text);
+                                        reader1 = cmnd1.ExecuteReader();
+                                        if (reader1 != null) reader1.Dispose();
+                                    }
+                                    CxClose();
+                                }
+                                catch (SqlException ex)
+                                {
+                                    CxClose();
+                                    Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
+                                    Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
+                                    MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                    return;
+                                }
+                                if (numflete.Trim() != "")
+                                {
+                                    // FIX BUG-01: Blindar contra 'connection already open'
+                                    if (mySqlConn.State == System.Data.ConnectionState.Open) MyClose();
+                                    try
+                                    {
+                                        MyOpen();
+                                        cmnd = CmdMy();
+                                        //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
+                                        cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', " +
+                                                           "ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
+                                                           "comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' " +
+                                                           "where id_flete = " + numero + " and id_proveedor = '" + txtclaveprov.Text + "'";
+                                        reader = cmnd.ExecuteReader();
+                                        reader.Dispose();
+
+                                        Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 3 ACTUALIZACION DE MYSQL FLETE (cuando es un solo flete)", "SIPGAB");
+
+
+                                        for (int i = 0; i < DGV1.Rows.Count; i++)
+                                        {
+                                            peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
+                                            tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
+                                            cmnd = CmdMy();
+                                            cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
+                                                               "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
+                                                               "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
+                                                               "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
+                                                               "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells["prod_ofc"].Value) + "' " +
+                                                               "and id_flete = " + numero + " and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
+                                            reader = cmnd.ExecuteReader();
+                                            reader.Dispose();
+                                        }
+
+                                        Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 4 ACTUALIZACION DE MYSQL DETALLE FLETE (cuando es un solo flete)", "SIPGAB");
+
+                                        cmnd = CmdMy();
+                                        cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
+                                                        "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                        reader = cmnd.ExecuteReader();
+                                        reader.Dispose();
+                                        MyClose();
+
+                                        Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 5 INSERCION DE MYSQL MSTR_BASCULA (cuando es un solo flete)", "SIPGAB");
+
+                                        lbindrev.Visible = false;
+                                        lbIndError.Visible = false;
+                                        CBIndRev.Visible = false;
+                                        CBIndRev.SelectedIndex = 0;
+                                        txtIndError.Visible = false;
+
+                                    }
+                                    catch (MySqlException ex)
+                                    {
+                                        MyClose();
+                                        MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                        return;
+                                    }
+                                }
+                            }
+                            #endregion
+
+                            #region un solo registro de báscula con más de un flete
+                            if (CBmasFletes.Checked == true)
+                            {
+                                try
+                                {
+                                    if (cont > 1)
+                                    {
+                                        txtregent.Text = " ";
+                                        txttrans.Text = "";
+                                    }
+                                    fecha = DateTime.Now;
+                                    txtregent.Text = "";
+                                    CxOpen();
+                                    string insertarSql = "" +
+                                                         "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
+                                                         "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
+                                                         "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, " +
+                                                         "@aux_unidad, @aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, " +
+                                                         "@id_entrada, @aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
+                                                         "";
+                                    //string insertarSql = "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula) VALUES "+
+                                    //                     "('" + fecha.ToString().Substring(0,18) + "', '" + vehiculo +"', '" + txtregent.Text + "', '" + txttrans.Text + "', '" + txtrch.Text + "', " + suma_prod + ", '"+ unities + "', '" + productos + "', '" + txtobs.Text + "', '" + clasificacion + "', " + peso_entrada + ", "+ peso_bruto + ", " +tara + ", '" + txtregent.Text + "', 'P', '" + bas_clave + "') SELECT SCOPE_IDENTITY()";
+                                    cmnd1 = new SqlCommand(insertarSql, thisConnection, txBas);
+                                    //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
+                                    cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_folio", RecortarTexto(txtregent.Text, 10));
+                                    cmnd1.Parameters.AddWithValue("@aux_transportista", RecortarTexto(txttrans.Text, 100));
+                                    cmnd1.Parameters.AddWithValue("@aux_rancho", RecortarTexto(txtrch.Text.Trim(), 50));
+                                    cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
+                                    cmnd1.Parameters.AddWithValue("@aux_unidad", unities.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_producto", productos.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion.Trim());
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
+                                    cmnd1.Parameters.AddWithValue("@aux_tara", tara);
+                                    cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
+                                    cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text);
+                                    cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
+                                    cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
+                                    cmnd1.Parameters.AddWithValue("@hay_error", hay);
+                                    cmnd1.Parameters.AddWithValue("@error_comenta", RecortarTexto(txtIndError.Text.Trim(), 120));
+                                    cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
+                                    cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
+                                    //reader1 = cmnd1.ExecuteReader();
+                                    //id_ticket = Convert.ToInt32(txtticket.Text);
+                                    id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
+                                    //id_ticket = 1;
+                                    if (reader1 != null) reader1.Dispose();
+
+                                    CxClose();
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 1 (un solo registro de báscula con más de un flete)", "SIPGAB");
+                                    CxOpen();
+
+                                    //inserta en tb_det_recepcion_bascula
+                                    for (int i = 0; i < DGV1.Rows.Count; i++)
+                                    {
+                                        string rc = Convert.ToString(DGV1.Rows[i].Cells["ranch"].Value).Trim();
+                                        string[] rch = rc.Split('-');
+                                        foreach (DataRow dr in ranchos.Select("prov_clave = '" + prov_clave + "' and rch_clave = '" + rch[0].ToString().Trim() + "'"))
+                                        {
+                                            rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
+                                        }
+                                        cmnd1 = CmdTx();
                                         cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto, tara, " +
                                                           "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, prov_clave, rch_clave, " +
                                                           "num_prod, flete, rpt_recibo) values " +
@@ -3822,333 +4081,183 @@ namespace Recepcion_Bascula
                                                           "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
                                                           "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells["Column17"].Value).Trim() + "', " +
                                                           "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P', '" + prov_clave + "', '" + rch_clave + "', " +
-                                                          "" + Convert.ToInt32((i + 1)) + ", '" + Convert.ToString(DGV1.Rows[i].Cells[17].Value) + "', " +
+                                                          "" + Convert.ToInt32((i + 1)) + ", " + Convert.ToString(DGV1.Rows[i].Cells[17].Value) + ", " +
                                                           "'" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
                                         reader1 = cmnd1.ExecuteReader();
-                                        reader1.Dispose();
+                                        if (reader1 != null) reader1.Dispose();
                                     }
-                                }
+                                    CxClose();
 
-                                thisConnection.Close();
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia DETALLE QUERY 2 (cuando es un solo flete)", "SIPGAB");
-                                thisConnection.Open();
-
-                                cmnd1 = thisConnection.CreateCommand();
-                                cmnd1.CommandText = "SELECT COUNT(*) FROM tb_mstr_registros_vigilancia WHERE id_entrada = " + Convert.ToInt32(txtregent.Text);
-                                int existe = Convert.ToInt32(cmnd1.ExecuteScalar());
-                                reader1.Dispose();
-
-                                if (existe > 0)
-                                {
-                                    cmnd1 = thisConnection.CreateCommand();
-                                    cmnd1.CommandText = "UPDATE tb_mstr_registros_vigilancia SET registro_bascula = 'S' WHERE id_entrada = " + Convert.ToInt32(txtregent.Text);
-                                    reader1 = cmnd1.ExecuteReader();
-                                    reader1.Dispose();
-                                }
-                                thisConnection.Close();
-                            }
-                            catch (SqlException ex)
-                            {
-                                thisConnection.Close();
-                                Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
-                                Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
-                                MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                return;
-                            }
-                            if (numflete.Trim() != "")
-                            {
-                                // FIX BUG-01: Blindar contra 'connection already open'
-                                if (mySqlConn.State == System.Data.ConnectionState.Open) mySqlConn.Close();
-                                try
-                                {
-                                    mySqlConn.Open();
-                                    cmnd = mySqlConn.CreateCommand();
-                                    //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
-                                    cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', " +
-                                                       "ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
-                                                       "comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' " +
-                                                       "where id_flete = " + numero + " and id_proveedor = '" + txtclaveprov.Text + "'";
-                                    reader = cmnd.ExecuteReader();
-                                    reader.Dispose();
-
-                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 3 ACTUALIZACION DE MYSQL FLETE (cuando es un solo flete)", "SIPGAB");
-
-
-                                    for (int i = 0; i < DGV1.Rows.Count; i++)
-                                    {
-                                        peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
-                                        tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
-                                        cmnd = mySqlConn.CreateCommand();
-                                        cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
-                                                           "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
-                                                           "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
-                                                           "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
-                                                           "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells["prod_ofc"].Value) + "' " +
-                                                           "and id_flete = " + numero + " and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
-                                        reader = cmnd.ExecuteReader();
-                                        reader.Dispose();
-                                    }
-
-                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 4 ACTUALIZACION DE MYSQL DETALLE FLETE (cuando es un solo flete)", "SIPGAB");
-
-                                    cmnd = mySqlConn.CreateCommand();
-                                    cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
-                                                    "(" + numero + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
-                                    reader = cmnd.ExecuteReader();
-                                    reader.Dispose();
-                                    mySqlConn.Close();
-
-                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 5 INSERCION DE MYSQL MSTR_BASCULA (cuando es un solo flete)", "SIPGAB");
-
-                                    lbindrev.Visible = false;
-                                    lbIndError.Visible = false;
-                                    CBIndRev.Visible = false;
-                                    CBIndRev.SelectedIndex = 0;
-                                    txtIndError.Visible = false;
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia DETALLE QUERY 2 (un solo registro de báscula con más de un flete)", "SIPGAB");
 
                                 }
-                                catch (MySqlException ex)
+                                catch (SqlException ex)
                                 {
-                                    mySqlConn.Close();
+                                    CxClose();
                                     MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
                                     return;
                                 }
+
+                                if (numflete.Trim() != "")
+                                {
+                                    for (int i = 0; i < DGV1.Rows.Count; i++)
+                                    {
+                                        // FIX BUG-01: Blindar contra 'connection already open'
+                                        if (mySqlConn.State == System.Data.ConnectionState.Open) MyClose();
+                                        try
+                                        {
+                                            MyOpen();
+                                            cmnd = CmdMy();
+                                            //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
+                                            cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', " +
+                                                               "ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
+                                                               "comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' " +
+                                                               "where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " and " +
+                                                               "id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
+                                            reader = cmnd.ExecuteReader();
+                                            reader.Dispose();
+
+
+                                            //for (int i = 0; i < DGV1.Rows.Count; i++)
+                                            //{
+                                            peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
+                                            tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
+                                            cmnd = CmdMy();
+                                            cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
+                                                               "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
+                                                               "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
+                                                               "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
+                                                               "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells[16].Value) + "' " +
+                                                               "and id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " " +
+                                                               "and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
+                                            reader = cmnd.ExecuteReader();
+                                            reader.Dispose();
+                                            //}
+
+                                            cmnd = CmdMy();
+                                            cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
+                                                            "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
+                                            reader = cmnd.ExecuteReader();
+                                            reader.Dispose();
+                                            MyClose();
+                                            lbindrev.Visible = false;
+                                            lbIndError.Visible = false;
+                                            CBIndRev.Visible = false;
+                                            CBIndRev.SelectedIndex = 0;
+                                            txtIndError.Visible = false;
+
+                                        }
+                                        catch (MySqlException ex)
+                                        {
+                                            MyClose();
+                                            Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
+                                            Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
+                                            MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                            return;
+                                        }
+                                    }//for
+
+                                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 3 MOVIMIENTOS A MYSQL (un solo registro de báscula con más de un flete)", "SIPGAB");
+                                }
                             }
+                            #endregion
                         }
                         #endregion
-
-                        #region un solo registro de báscula con más de un flete
-                        if (CBmasFletes.Checked == true)
-                        {
-                            try
-                            {
-                                if (cont > 1)
-                                {
-                                    txtregent.Text = " ";
-                                    txttrans.Text = "";
-                                }
-                                fecha = DateTime.Now;
-                                txtregent.Text = "";
-                                thisConnection.Open();
-                                string insertarSql = "DECLARE @Error INT BEGIN TRAN " +
-                                                     "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, " +
-                                                     "clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula, error, error_comenta, prov_clave, " +
-                                                     "hora_peso) VALUES (@aux_fecha_entrada, @aux_cargado, @aux_folio, @aux_transportista, @aux_rancho, @aux_cantidad, " +
-                                                     "@aux_unidad, @aux_producto, @aux_observacion, @aux_clasificacion, @aux_peso_entrada, @aux_peso_bruto, @aux_tara, @aux_peso_neto, " +
-                                                     "@id_entrada, @aux_estatus, @id_bascula, @hay_error, @error_comenta, @prove_clave, @hor_pes) SELECT SCOPE_IDENTITY() " +
-                                                     "SET @Error = @@ERROR IF( @Error <> 0) GOTO TratarError COMMIT TRAN TratarError: " +
-                                                     "IF @@Error<>0 BEGIN PRINT 'ha ocurrido un error' ROLLBACK TRAN END";
-                                //string insertarSql = "INSERT INTO tb_mstr_recepcion_bascula (fecha_entrada, cargado, folio, transportista, rancho, cantidad, unidad, producto, observacion, clasificacion, peso_entrada, peso_bruto, tara, peso_neto, id_entrada, estatus, recibio_bascula) VALUES "+
-                                //                     "('" + fecha.ToString().Substring(0,18) + "', '" + vehiculo +"', '" + txtregent.Text + "', '" + txttrans.Text + "', '" + txtrch.Text + "', " + suma_prod + ", '"+ unities + "', '" + productos + "', '" + txtobs.Text + "', '" + clasificacion + "', " + peso_entrada + ", "+ peso_bruto + ", " +tara + ", '" + txtregent.Text + "', 'P', '" + bas_clave + "') SELECT SCOPE_IDENTITY()";
-                                cmnd1 = new SqlCommand(insertarSql, thisConnection);
-                                //cmnd1.Parameters.AddWithValue("@aux_id_ticket", txtticket.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_fecha_entrada", fecha);
-                                cmnd1.Parameters.AddWithValue("@aux_cargado", vehiculo.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_folio", txtregent.Text);
-                                cmnd1.Parameters.AddWithValue("@aux_transportista", txttrans.Text);
-                                cmnd1.Parameters.AddWithValue("@aux_rancho", txtrch.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_cantidad", suma_prod);
-                                cmnd1.Parameters.AddWithValue("@aux_unidad", unities.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_producto", productos.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_observacion", txtobs.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_clasificacion", clasificacion.Trim());
-                                cmnd1.Parameters.AddWithValue("@aux_peso_entrada", peso_entrada);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_bruto", peso_bruto);
-                                cmnd1.Parameters.AddWithValue("@aux_tara", tara);
-                                cmnd1.Parameters.AddWithValue("@aux_peso_neto", peso_neto);
-                                cmnd1.Parameters.AddWithValue("@id_entrada", txtregent.Text);
-                                cmnd1.Parameters.AddWithValue("@aux_estatus", "P");
-                                cmnd1.Parameters.AddWithValue("@id_bascula", bas_clave);
-                                cmnd1.Parameters.AddWithValue("@hay_error", hay);
-                                cmnd1.Parameters.AddWithValue("@error_comenta", txtIndError.Text.Trim());
-                                cmnd1.Parameters.AddWithValue("@prove_clave", prov_clave);
-                                cmnd1.Parameters.AddWithValue("@hor_pes", txtpesohora.Value.ToString("HH:mm:ss"));
-                                //reader1 = cmnd1.ExecuteReader();
-                                //id_ticket = Convert.ToInt32(txtticket.Text);
-                                id_ticket = Convert.ToInt32(cmnd1.ExecuteScalar());
-                                //id_ticket = 1;
-                                reader1.Dispose();
-
-                                thisConnection.Close();
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 1 (un solo registro de báscula con más de un flete)", "SIPGAB");
-                                thisConnection.Open();
-
-                                //inserta en tb_det_recepcion_bascula
-                                for (int i = 0; i < DGV1.Rows.Count; i++)
-                                {
-                                    string rc = Convert.ToString(DGV1.Rows[i].Cells["ranch"].Value).Trim();
-                                    string[] rch = rc.Split('-');
-                                    foreach (DataRow dr in ranchos.Select("prov_clave = '" + prov_clave + "' and rch_clave = '" + rch[0].ToString().Trim() + "'"))
-                                    {
-                                        rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
-                                    }
-                                    cmnd1 = thisConnection.CreateCommand();
-                                    cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto, tara, " +
-                                                      "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, prov_clave, rch_clave, " +
-                                                      "num_prod, flete, rpt_recibo) values " +
-                                                      "(" + id_ticket + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "', " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim() + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
-                                                      "" + Convert.ToDouble(DGV1.Rows[i].Cells[6].Value) + ", " + Convert.ToDouble(DGV1.Rows[i].Cells[7].Value) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[8].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells[9].Value).Trim() + "', " +
-                                                      "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value).Trim() + "', '" + Convert.ToString(DGV1.Rows[i].Cells["Column17"].Value).Trim() + "', " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value).Trim() + "', 'P', '" + prov_clave + "', '" + rch_clave + "', " +
-                                                      "" + Convert.ToInt32((i + 1)) + ", " + Convert.ToString(DGV1.Rows[i].Cells[17].Value) + ", " +
-                                                      "'" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
-                                    reader1 = cmnd1.ExecuteReader();
-                                    reader1.Dispose();
-                                }
-                                thisConnection.Close();
-
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia DETALLE QUERY 2 (un solo registro de báscula con más de un flete)", "SIPGAB");
-
-                            }
-                            catch (SqlException ex)
-                            {
-                                thisConnection.Close();
-                                MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                return;
-                            }
-
-                            if (numflete.Trim() != "")
-                            {
-                                for (int i = 0; i < DGV1.Rows.Count; i++)
-                                {
-                                    // FIX BUG-01: Blindar contra 'connection already open'
-                                    if (mySqlConn.State == System.Data.ConnectionState.Open) mySqlConn.Close();
-                                    try
-                                    {
-                                        mySqlConn.Open();
-                                        cmnd = mySqlConn.CreateCommand();
-                                        //cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + fecha.ToString("s") + "', ticket_bascula = '" + txtticket.Text + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' where id_flete = " + numero;
-                                        cmnd.CommandText = "update tb_mstr_flete set estatus = 'R', fecha_recepcion = '" + txtpesohora.Value.ToString("s") + "', " +
-                                                           "ticket_bascula = '" + id_ticket + "', recibio_bascula = '" + CBRecBas.SelectedItem.ToString() + "', " +
-                                                           "comenta_bascula = '" + txtobs.Text + "', hora_recepcion = '" + fecha.ToShortTimeString() + "' " +
-                                                           "where id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " and " +
-                                                           "id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
-                                        reader = cmnd.ExecuteReader();
-                                        reader.Dispose();
-
-
-                                        //for (int i = 0; i < DGV1.Rows.Count; i++)
-                                        //{
-                                        peso_bruto = Convert.ToDouble(DGV1.Rows[i].Cells[5].Value);
-                                        tara = Convert.ToDouble(DGV1.Rows[i].Cells[6].Value);
-                                        cmnd = mySqlConn.CreateCommand();
-                                        cmnd.CommandText = "update tb_det_flete set tara = " + tara + ", peso_bruto = " + peso_bruto + ", " +
-                                                           "caj_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[11].Value) + ", " +
-                                                           "num_tarimas = " + Convert.ToDouble(DGV1.Rows[i].Cells[10].Value) + ", " +
-                                                           "det_observa = '" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "' " +
-                                                           "where id_producto = '" + Convert.ToString(DGV1.Rows[i].Cells[16].Value) + "' " +
-                                                           "and id_flete = " + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + " " +
-                                                           "and id_proveedor = '" + Convert.ToString(DGV1.Rows[i].Cells["prove"].Value) + "'";
-                                        reader = cmnd.ExecuteReader();
-                                        reader.Dispose();
-                                        //}
-
-                                        cmnd = mySqlConn.CreateCommand();
-                                        cmnd.CommandText = "insert into tb_mstr_bascula (id_flete, enviado, fecha_envio, hora_envio, fecha_recepcion, recibio, ticket_bascula, observacion, lugar, error, error_comenta) values " +
-                                                        "(" + Convert.ToInt32(DGV1.Rows[i].Cells["folio"].Value) + ", '" + txtrch.Text + "', '" + fecha.ToString("yyyy-MM-dd") + "', '" + fecha.ToShortTimeString() + "', '" + fecha.ToString("s") + "', '" + CBRecBas.SelectedItem.ToString() + "', " + id_ticket + ", '" + txtobs.Text + "', 'BASG', '" + hay + "', '" + txtIndError.Text + "')";
-                                        reader = cmnd.ExecuteReader();
-                                        reader.Dispose();
-                                        mySqlConn.Close();
-                                        lbindrev.Visible = false;
-                                        lbIndError.Visible = false;
-                                        CBIndRev.Visible = false;
-                                        CBIndRev.SelectedIndex = 0;
-                                        txtIndError.Visible = false;
-
-                                    }
-                                    catch (MySqlException ex)
-                                    {
-                                        mySqlConn.Close();
-                                        Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", ex.ToString().Trim(), "MPSQL");
-                                        Utilerias.Class1.SendMail("jbravo@mrlucky.com.mx", "jbravo", "juanjose", ex.ToString().Trim());
-                                        MessageBox.Show(ex.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                        return;
-                                    }
-                                }//for
-
-                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "V", "", id_ticket.ToString(), "si el flete es de vigilancia QUERY 3 MOVIMIENTOS A MYSQL (un solo registro de báscula con más de un flete)", "SIPGAB");
-                            }
-                        }
-                        #endregion
+                        CommitirTxGuardado();
                     }
-                    #endregion
+                    catch (Exception exTx)
+                    {
+                        DescartarTxGuardado();
+                        try { Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", "GUARDAR TICKET (se revirtio): " + exTx.ToString().Trim(), "MPSQL"); } catch { }
+                        MessageBox.Show("NO se guardo el ticket; no quedo ningun registro parcial. Ya puede intentarlo de nuevo.\r\n\r\n" + exTx.ToString(), "ERROR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                    finally
+                    {
+                        DescartarTxGuardado();
+                    }
 
-                    // FIX BUG-02: Recargar lista de fletes para que el liberado desaparezca de la UI.
-                    // Si falla, el operador puede refrescar manualmente con el botón ALTA.
                     try
                     {
-                        listBox1.Items.Clear();
-                        cargar_fletes_pendientes_internet();
-                    }
-                    catch { /* no es crítico */ }
-
-                    MessageBox.Show("El registro ha sido guardado con éxito", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                    //if (txtlin_clave.Text.Trim() == "08")
-                    //{
-                    //    #region guarda en tb_mstr_recepcion_esparrago para saber el número de recibo que le corresponde
-                    //    thisConnection.Open();
-                    //    cmnd1 = thisConnection.CreateCommand();
-                    //    cmnd1.CommandText = "insert into tb_mstr_recepcion_esparrago (rmp_fecha, rmp_ticket, prov_clave, rch_clave, tbl_clave, prod_clave, lin_clave, rmp_pesador, rmp_hora)  " +
-                    //                        "values ('" + DTPFecha.Value.ToShortDateString() + "', '" + txtticket.Text + "', '" + txtclaveprov.Text + "', '" + rch_clave + "', " +
-                    //                        "'" + tabl + "', '08008', '08', '" + CBRecBas.SelectedItem.ToString().Trim() + "', '" + txtpesohora.Text + "') select scope_identity()";
-                    //    rec_esp = Convert.ToString(cmnd1.ExecuteScalar()).Trim();
-                    //    thisConnection.Close();
-                    //    #endregion
-
-                    //    PrintDocument pd = new System.Drawing.Printing.PrintDocument();
-                    //    pd.DefaultPageSettings.PaperSize = new PaperSize("etiqueta", 307, 393);
-                    //    pd.PrintPage += new PrintPageEventHandler(this.printDocument1_PrintPage);
-                    //    //PrintPreviewDialog VistaPrevia = new PrintPreviewDialog();
-                    //    //VistaPrevia.Document = pd;
-                    //    //VistaPrevia.ShowDialog();
-                    //    pd.Print();                            
-                    //}
-
-                    for (int i = 0; i < DGV1.Rows.Count; i++)
-                    {
-                        if ((Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() == "08") || (Convert.ToString(DGV1.Rows[i].Cells[2].Value).Trim().Contains("ESPARRAGO")))
+                        // FIX BUG-02: Recargar lista de fletes para que el liberado desaparezca de la UI.
+                        // Si falla, el operador puede refrescar manualmente con el botón ALTA.
+                        try
                         {
-                            #region guarda en tb_mstr_recepcion_esparrago para saber el número de recibo que le corresponde
-                            canti = 0;
-                            canti = Convert.ToDecimal(DGV1.Rows[i].Cells["Columna02"].Value);
-                            thisConnection.Open();
-                            cmnd1 = thisConnection.CreateCommand();
-                            // FIX BUG-05: usar id_ticket (SCOPE_IDENTITY real) en vez de txtticket.Text (folio precalculado en Alta)
-                            // para que rmp_ticket coincida con el id_ticket real y el registro aparezca correctamente en Materia Prima.
-                            cmnd1.CommandText = "insert into tb_mstr_recepcion_esparrago (rmp_fecha, rmp_ticket, prov_clave, rch_clave, tbl_clave, prod_clave, lin_clave, rmp_pesador, rmp_hora, rmp_num_envase, rmp_estatus) " +
-                                                "values ('" + DTPFecha.Value.ToShortDateString() + "', '" + id_ticket + "', '" + txtclaveprov.Text + "', '" + rch_clave + "', " +
-                                                "'" + tabl + "', '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "', '" + Convert.ToString(DGV1.Rows[i].Cells[1].Value) + "', " +
-                                                "'" + CBRecBas.SelectedItem.ToString().Trim() + "', '" + txtpesohora.Value.ToString("HH:mm:ss") + "', " + canti + ", 'P') " +
-                                                "select scope_identity()";
-                            rec_esp = Convert.ToString(cmnd1.ExecuteScalar()).Trim();
+                            listBox1.Items.Clear();
+                            cargar_fletes_pendientes_internet();
+                        }
+                        catch { /* no es crítico */ }
 
-                            cmnd1 = thisConnection.CreateCommand();
-                            cmnd1.CommandText = "update tb_mstr_recepcion_esparrago set rmp_estatus = 'P' where rmp_recibo = " + rec_esp + "";
-                            reader1 = cmnd1.ExecuteReader();
-                            reader1.Dispose();
-                            thisConnection.Close();
+                        MessageBox.Show("El registro ha sido guardado con éxito", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
-                            Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "A", "10.1", rec_esp, "REGISTRO DE NUEVO TICKET DE BASCULA " + txtticket.Text + " CON ESPARRAGO " + rec_esp, "SIPGAB");
-                            #endregion
+                        //if (txtlin_clave.Text.Trim() == "08")
+                        //{
+                        //    #region guarda en tb_mstr_recepcion_esparrago para saber el número de recibo que le corresponde
+                        //    thisConnection.Open();
+                        //    cmnd1 = thisConnection.CreateCommand();
+                        //    cmnd1.CommandText = "insert into tb_mstr_recepcion_esparrago (rmp_fecha, rmp_ticket, prov_clave, rch_clave, tbl_clave, prod_clave, lin_clave, rmp_pesador, rmp_hora)  " +
+                        //                        "values ('" + DTPFecha.Value.ToShortDateString() + "', '" + txtticket.Text + "', '" + txtclaveprov.Text + "', '" + rch_clave + "', " +
+                        //                        "'" + tabl + "', '08008', '08', '" + CBRecBas.SelectedItem.ToString().Trim() + "', '" + txtpesohora.Text + "') select scope_identity()";
+                        //    rec_esp = Convert.ToString(cmnd1.ExecuteScalar()).Trim();
+                        //    thisConnection.Close();
+                        //    #endregion
 
-                            PrintDocument pd = new System.Drawing.Printing.PrintDocument();
-                            pd.DefaultPageSettings.PaperSize = new PaperSize("etiqueta", 307, 393);
-                            pd.PrintPage += new PrintPageEventHandler(this.printDocument1_PrintPage);
-                            //PrintPreviewDialog VistaPrevia = new PrintPreviewDialog();
-                            //VistaPrevia.Document = pd;
-                            //VistaPrevia.ShowDialog();
-                            for (int j = 0; j < 3; j++)
+                        //    PrintDocument pd = new System.Drawing.Printing.PrintDocument();
+                        //    pd.DefaultPageSettings.PaperSize = new PaperSize("etiqueta", 307, 393);
+                        //    pd.PrintPage += new PrintPageEventHandler(this.printDocument1_PrintPage);
+                        //    //PrintPreviewDialog VistaPrevia = new PrintPreviewDialog();
+                        //    //VistaPrevia.Document = pd;
+                        //    //VistaPrevia.ShowDialog();
+                        //    pd.Print();                            
+                        //}
+
+                        for (int i = 0; i < DGV1.Rows.Count; i++)
+                        {
+                            if ((Convert.ToString(DGV1.Rows[i].Cells[1].Value).Trim() == "08") || (Convert.ToString(DGV1.Rows[i].Cells[2].Value).Trim().Contains("ESPARRAGO")))
                             {
-                                pd.Print();
+                                #region guarda en tb_mstr_recepcion_esparrago para saber el número de recibo que le corresponde
+                                canti = 0;
+                                canti = Convert.ToDecimal(DGV1.Rows[i].Cells["Columna02"].Value);
+                                thisConnection.Open();
+                                cmnd1 = thisConnection.CreateCommand();
+                                // FIX BUG-05: usar id_ticket (SCOPE_IDENTITY real) en vez de txtticket.Text (folio precalculado en Alta)
+                                // para que rmp_ticket coincida con el id_ticket real y el registro aparezca correctamente en Materia Prima.
+                                cmnd1.CommandText = "insert into tb_mstr_recepcion_esparrago (rmp_fecha, rmp_ticket, prov_clave, rch_clave, tbl_clave, prod_clave, lin_clave, rmp_pesador, rmp_hora, rmp_num_envase, rmp_estatus) " +
+                                                    "values ('" + DTPFecha.Value.ToShortDateString() + "', '" + id_ticket + "', '" + txtclaveprov.Text + "', '" + rch_clave + "', " +
+                                                    "'" + tabl + "', '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "', '" + Convert.ToString(DGV1.Rows[i].Cells[1].Value) + "', " +
+                                                    "'" + CBRecBas.SelectedItem.ToString().Trim() + "', '" + txtpesohora.Value.ToString("HH:mm:ss") + "', " + canti + ", 'P') " +
+                                                    "select scope_identity()";
+                                rec_esp = Convert.ToString(cmnd1.ExecuteScalar()).Trim();
+
+                                cmnd1 = thisConnection.CreateCommand();
+                                cmnd1.CommandText = "update tb_mstr_recepcion_esparrago set rmp_estatus = 'P' where rmp_recibo = " + rec_esp + "";
+                                reader1 = cmnd1.ExecuteReader();
+                                reader1.Dispose();
+                                thisConnection.Close();
+
+                                Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "A", "10.1", rec_esp, "REGISTRO DE NUEVO TICKET DE BASCULA " + txtticket.Text + " CON ESPARRAGO " + rec_esp, "SIPGAB");
+                                #endregion
+
+                                PrintDocument pd = new System.Drawing.Printing.PrintDocument();
+                                pd.DefaultPageSettings.PaperSize = new PaperSize("etiqueta", 307, 393);
+                                pd.PrintPage += new PrintPageEventHandler(this.printDocument1_PrintPage);
+                                //PrintPreviewDialog VistaPrevia = new PrintPreviewDialog();
+                                //VistaPrevia.Document = pd;
+                                //VistaPrevia.ShowDialog();
+                                for (int j = 0; j < 3; j++)
+                                {
+                                    pd.Print();
+                                }
                             }
                         }
+                        Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "A", "10.1", txtticket.Text, "REGISTRO DE NUEVO TICKET DE BASCULA " + txtticket.Text, "SIPGAB");
                     }
-                    Utilerias.Class1.registrar_movimiento(DateTime.Now, Environment.MachineName, Utilerias.Class1.Usu_login, "A", "10.1", txtticket.Text, "REGISTRO DE NUEVO TICKET DE BASCULA " + txtticket.Text, "SIPGAB");
+                    catch (Exception exPost)
+                    {
+                        // El ticket y sus detalles YA estan confirmados en BD: que nadie lo capture de nuevo.
+                        try { Utilerias.Class1.registro_errores(DateTime.Now, Utilerias.Class1.Usu_login, Environment.MachineName, "10.1", "POST-GUARDADO ticket " + id_ticket + ": " + exPost.ToString().Trim(), "MPSQL"); } catch { }
+                        MessageBox.Show("El ticket " + id_ticket + " SI quedo guardado. NO lo capture de nuevo.\r\nOcurrio un error en un paso posterior (etiquetas/pantalla):\r\n\r\n" + exPost.ToString(), "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                 }
                 #endregion
 
@@ -4300,19 +4409,27 @@ namespace Recepcion_Bascula
                 }
                 #endregion
 
-                limpiarTextBoxes(this);
-                listBox1.Items.Clear();
-                suma_prod = 0;
-                productos = "";
-                unities = "";
-                peso_bruto = 0.0;
-                peso_entrada = 0.0;
-                peso_neto = 0.0;
-                tara = 0.0;
-                CBmasFletes.Checked = false;
-                CBmasFletes.Enabled = false;
-                cont = 0;
-                txtpesohora.Value = DateTime.Now;
+                try
+                {
+                    limpiarTextBoxes(this);
+                    listBox1.Items.Clear();
+                    suma_prod = 0;
+                    productos = "";
+                    unities = "";
+                    peso_bruto = 0.0;
+                    peso_entrada = 0.0;
+                    peso_neto = 0.0;
+                    tara = 0.0;
+                    CBmasFletes.Checked = false;
+                    CBmasFletes.Enabled = false;
+                    cont = 0;
+                    txtpesohora.Value = DateTime.Now;
+                }
+                catch (Exception exLimp)
+                {
+                    // El ticket ya quedo guardado; si algo falla al limpiar la pantalla se informa con detalle (diagnostico).
+                    MessageBox.Show("El ticket ya fue guardado, pero ocurrio un error al limpiar la pantalla. Cierre y vuelva a abrir el formulario.\r\n\r\n" + exLimp.ToString(), "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
             else
             {
