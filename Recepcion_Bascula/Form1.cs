@@ -3252,6 +3252,13 @@ namespace Recepcion_Bascula
         // Dentro de la transaccion estos metodos reemplazan a Open/Close para no cortarla.
         private void CxOpen() { if (thisConnection.State != System.Data.ConnectionState.Open) thisConnection.Open(); }
         private void CxClose() { if (txBas == null) thisConnection.Close(); }
+        // Convierte el folio de registro de entrada ("1,234", " ", "") a entero sin lanzar excepcion.
+        private static bool TryIdEntrada(string texto, out int id)
+        {
+            return int.TryParse((texto ?? "").Replace(",", "").Trim(), System.Globalization.NumberStyles.Integer,
+                                System.Globalization.CultureInfo.InvariantCulture, out id);
+        }
+
         private SqlCommand CmdTx() { SqlCommand c = thisConnection.CreateCommand(); c.Transaction = txBas; return c; }
 
         private void MyOpen()
@@ -3922,14 +3929,21 @@ namespace Recepcion_Bascula
                                     CxOpen();
 
                                     cmnd1 = CmdTx();
-                                    cmnd1.CommandText = "SELECT COUNT(*) FROM tb_mstr_registros_vigilancia WHERE id_entrada = " + Convert.ToInt32(txtregent.Text);
-                                    int existe = Convert.ToInt32(cmnd1.ExecuteScalar());
+                                    // FIX: txtregent puede ser " " (varios productos), "" o "1,234"; Convert.ToInt32 lanzaba
+                                    // FormatException despues del INSERT y revertia todo el ticket.
+                                    int idEntradaVig;
+                                    int existe = 0;
+                                    if (TryIdEntrada(txtregent.Text, out idEntradaVig))
+                                    {
+                                        cmnd1.CommandText = "SELECT COUNT(*) FROM tb_mstr_registros_vigilancia WHERE id_entrada = " + idEntradaVig;
+                                        existe = Convert.ToInt32(cmnd1.ExecuteScalar());
+                                    }
                                     if (reader1 != null) reader1.Dispose();
 
                                     if (existe > 0)
                                     {
                                         cmnd1 = CmdTx();
-                                        cmnd1.CommandText = "UPDATE tb_mstr_registros_vigilancia SET registro_bascula = 'S' WHERE id_entrada = " + Convert.ToInt32(txtregent.Text);
+                                        cmnd1.CommandText = "UPDATE tb_mstr_registros_vigilancia SET registro_bascula = 'S' WHERE id_entrada = " + idEntradaVig;
                                         reader1 = cmnd1.ExecuteReader();
                                         if (reader1 != null) reader1.Dispose();
                                     }
