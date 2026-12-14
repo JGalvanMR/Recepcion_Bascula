@@ -5151,6 +5151,47 @@ namespace Recepcion_Bascula
             }
         }
 
+        // Desglose de pesos (plantillas de bascula): reparte el neto del ticket entre las filas de DGV1
+        private void btnDesglose_Click(object sender, EventArgs e)
+        {
+            if (!btnGuardar.Enabled || DGV1.Rows.Count == 0)
+            {
+                MessageBox.Show("Primero seleccione el/los fletes a capturar.", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            decimal bruto, taraTk;
+            if (!decimal.TryParse(txtpesobruto.Text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.CurrentCulture, out bruto) ||
+                !decimal.TryParse(txttara.Text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.CurrentCulture, out taraTk) ||
+                bruto <= 0 || taraTk <= 0)
+            {
+                MessageBox.Show("Capture primero el peso bruto y la tara del ticket.", "AVISO", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            List<FilaDesglose> filas = new List<FilaDesglose>();
+            for (int i = 0; i < DGV1.Rows.Count; i++)
+            {
+                int cajas;
+                int.TryParse(Convert.ToString(DGV1.Rows[i].Cells[3].Value), out cajas);
+                FilaDesglose f = new FilaDesglose();
+                f.Codigo = Convert.ToString(DGV1.Rows[i].Cells[0].Value).Trim();
+                f.Producto = Convert.ToString(DGV1.Rows[i].Cells[2].Value).Trim();
+                f.Envase = Convert.ToString(DGV1.Rows[i].Cells[4].Value).Trim();
+                f.Cajas = cajas;
+                filas.Add(f);
+            }
+
+            using (FrmDesglosePesos frm = new FrmDesglosePesos(bruto, taraTk, filas))
+            {
+                if (frm.ShowDialog(this) != DialogResult.OK) return;
+                for (int i = 0; i < filas.Count; i++)
+                {
+                    DGV1.Rows[i].Cells[5].Value = filas[i].Bruto.ToString("0.##");
+                    DGV1.Rows[i].Cells[6].Value = filas[i].Tara.ToString("0.##");
+                    DGV1.Rows[i].Cells[7].Value = filas[i].Neto.ToString("0.##");
+                }
+            }
+        }
         private void btnminimizar_Click(object sender, EventArgs e)
         {
             this.WindowState = FormWindowState.Minimized;

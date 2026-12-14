@@ -74,6 +74,8 @@
     <Compile Include="FrmTicketBascula.Designer.cs">
       <DependentUpon>FrmTicketBascula.cs</DependentUpon>
     </Compile>
+    <Compile Include="DesglosePesos.cs" />
+    <Compile Include="FrmDesglosePesos.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <EmbeddedResource Include="Form1.resx">
