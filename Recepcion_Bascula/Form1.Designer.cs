@@ -113,6 +113,7 @@ namespace Recepcion_Bascula
             this.estado = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.rpt_rec = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.btnimpticket = new System.Windows.Forms.Button();
+            this.btnDesglose = new System.Windows.Forms.Button();
             this.DGVtemporal = new System.Windows.Forms.DataGridView();
             this.Columna01 = new System.Windows.Forms.DataGridViewCheckBoxColumn();
             this.dataGridViewTextBoxColumn1 = new System.Windows.Forms.DataGridViewTextBoxColumn();
@@ -1017,6 +1018,19 @@ namespace Recepcion_Bascula
             this.btnimpticket.UseVisualStyleBackColor = false;
             this.btnimpticket.Click += new System.EventHandler(this.btnimpticket_Click);
             // 
+            // btnDesglose
+            // 
+            this.btnDesglose.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(255)))), ((int)(((byte)(224)))), ((int)(((byte)(192)))));
+            this.btnDesglose.Font = new System.Drawing.Font("Lucida Sans Unicode", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnDesglose.ForeColor = System.Drawing.Color.Black;
+            this.btnDesglose.Location = new System.Drawing.Point(1110, 566);
+            this.btnDesglose.Name = "btnDesglose";
+            this.btnDesglose.Size = new System.Drawing.Size(175, 27);
+            this.btnDesglose.TabIndex = 400;
+            this.btnDesglose.Text = "DESGLOSAR PESOS";
+            this.btnDesglose.UseVisualStyleBackColor = false;
+            this.btnDesglose.Click += new System.EventHandler(this.btnDesglose_Click);
+            // 
             // DGVtemporal
             // 
             this.DGVtemporal.AllowUserToAddRows = false;
@@ -1458,6 +1472,7 @@ namespace Recepcion_Bascula
             this.Controls.Add(this.lbrepbas);
             this.Controls.Add(this.DGVtemporal);
             this.Controls.Add(this.btnimpticket);
+            this.Controls.Add(this.btnDesglose);
             this.Controls.Add(this.txtobs);
             this.Controls.Add(this.lbobs);
             this.Controls.Add(this.txtpesoneto);
@@ -1575,6 +1590,7 @@ namespace Recepcion_Bascula
         private System.Windows.Forms.TextBox txtobs;
         private System.Windows.Forms.DataGridView DGV1;
         private System.Windows.Forms.Button btnimpticket;
+        private System.Windows.Forms.Button btnDesglose;
         private System.Windows.Forms.DataGridView DGVtemporal;
         private System.Drawing.Printing.PrintDocument printDocument1;
         private System.Windows.Forms.Label lbrepbas;
