@@ -543,7 +543,7 @@ namespace Recepcion_Bascula
                     reader1 = cmnd1.ExecuteReader();
                     while (reader1.Read())
                     {
-                        variedad.Add(reader1.GetValue(0).ToString());
+                        AgregarSiFalta(variedad, reader1.GetValue(0).ToString());
                     }
                     reader1.Close();
                     thisConnection.Close();
@@ -600,7 +600,7 @@ namespace Recepcion_Bascula
                         reader1 = cmnd1.ExecuteReader();
                         while (reader1.Read())
                         {
-                            variedad.Add(reader1.GetValue(0).ToString());
+                            AgregarSiFalta(variedad, reader1.GetValue(0).ToString());
                         }
 
                         reader1.Close();
@@ -713,11 +713,11 @@ namespace Recepcion_Bascula
 
             for (int i = 0; i < variedad.Count; i++)
             {
-                Column17.Items.Add(variedad[i]);
+                AgregarSiFalta(Column17.Items, variedad[i]);
             }
             for (int i = 0; i < unidades.Count; i++)
             {
-                Columna06.Items.Add(unidades[i]);
+                AgregarSiFalta(Columna06.Items, unidades[i]);
             }
 
             if (CBmasFletes.Checked != true)
@@ -941,11 +941,11 @@ namespace Recepcion_Bascula
 
             for (int i = 0; i < variedad.Count; i++)
             {
-                Column17.Items.Add(variedad[i]);
+                AgregarSiFalta(Column17.Items, variedad[i]);
             }
             for (int i = 0; i < unidades.Count; i++)
             {
-                Columna06.Items.Add(unidades[i]);
+                AgregarSiFalta(Columna06.Items, unidades[i]);
             }
 
             if (CBmasFletes.Checked != true)
@@ -1138,6 +1138,8 @@ namespace Recepcion_Bascula
                     }
                     reader1.Dispose();
                 }//for
+
+                CompletarTarimas();
 
                 thisConnection.Close();
                 mySqlConn.Close();
@@ -1759,11 +1761,11 @@ namespace Recepcion_Bascula
             {
                 for (int i = 0; i < variedad.Count; i++)
                 {
-                    Column17.Items.Add(variedad[i]);
+                    AgregarSiFalta(Column17.Items, variedad[i]);
                 }
                 for (int i = 0; i < unidades.Count; i++)
                 {
-                    Columna06.Items.Add(unidades[i]);
+                    AgregarSiFalta(Columna06.Items, unidades[i]);
                 }
                 //ran.SelectedIndex = -1;
 
@@ -1917,6 +1919,8 @@ namespace Recepcion_Bascula
                     //cmnd1.CommandText = "SELECT env_nombre, env_clave FROM tb_cat_envases WHERE env_peso <> 0 ORDER BY env_nombre";
                     cmnd1.CommandText = "SELECT env_nombre, env_clave FROM tb_cat_envases ORDER BY env_nombre";
                     reader1 = cmnd1.ExecuteReader();
+                    unidades.Clear();
+                    clave_unidades.Clear();
                     while (reader1.Read())
                     {
                         unidades.Add(reader1.GetValue(0).ToString());
@@ -4309,10 +4313,14 @@ namespace Recepcion_Bascula
                                     rch_clave = Convert.ToString(dr["rch_clave"].ToString()).Trim();
                                 }
 
+                                // conservar el flete de la fila; las filas capturadas a mano no tienen
+                                int flete;
+                                bool conFlete = int.TryParse(Convert.ToString(DGV1.Rows[i].Cells["folio"].Value), out flete);
+
                                 cmnd1 = thisConnection.CreateCommand();
                                 cmnd1.CommandText = "insert into tb_det_recepcion_bascula (id_ticket, prod_clave, lin_clave, cantidad, envase, peso_bruto, tara, " +
                                           "peso_neto, id_tabla, tabla, num_tarimas, caj_tarimas, tipo_prod, variedad, observaciones, estatus, prov_clave, rch_clave, " +
-                                          "num_prod, rpt_recibo) values " +
+                                          "num_prod, rpt_recibo" + (conFlete ? ", flete" : "") + ") values " +
                                           "(" + txtticket.Text + ", '" + Convert.ToString(DGV1.Rows[i].Cells[0].Value) + "', " +
                                           "'" + Convert.ToString(DGV1.Rows[i].Cells[1].Value) + "', " + Convert.ToInt32(DGV1.Rows[i].Cells[3].Value) + ", " +
                                           "'" + Convert.ToString(DGV1.Rows[i].Cells[4].Value) + "', " + Convert.ToDouble(DGV1.Rows[i].Cells[5].Value) + ", " +
@@ -4321,7 +4329,7 @@ namespace Recepcion_Bascula
                                           "" + Convert.ToInt32(DGV1.Rows[i].Cells[10].Value) + ", " + Convert.ToInt32(DGV1.Rows[i].Cells[11].Value) + " , " +
                                           "'" + Convert.ToString(DGV1.Rows[i].Cells[12].Value) + "', '" + Convert.ToString(DGV1.Rows[i].Cells[13].Value).Trim() + "', " +
                                           "'" + Convert.ToString(DGV1.Rows[i].Cells[15].Value) + "', 'P', '" + prov_clave + "', '" + rch_clave + "', " +
-                                          "" + Convert.ToInt32((i + 1)) + ", '" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "')";
+                                          "" + Convert.ToInt32((i + 1)) + ", '" + Convert.ToString(DGV1.Rows[i].Cells["rpt_rec"].Value).Trim() + "'" + (conFlete ? ", " + flete : "") + ")";
                                 reader1 = cmnd1.ExecuteReader();
                                 reader1.Dispose();
                             }
@@ -4556,6 +4564,7 @@ namespace Recepcion_Bascula
             txtticket.Focus();
             btnmodi.Enabled = false;
             consulta = "S";
+            opcion = 0;
             txtclaveprov.Enabled = true;
             txtpesohora.Enabled = false;
             #region VALIDA Y FORZA ACTUALIZAR
@@ -4572,6 +4581,10 @@ namespace Recepcion_Bascula
         {
             if (e.KeyChar == Convert.ToChar(Keys.Enter))
             {
+                // En alta o modificacion la consulta borraria lo que se esta capturando
+                if (opcion == 1 || opcion == 3)
+                    return;
+
                 try
                 {
                     //btnGuardar.Enabled = true;
@@ -4581,11 +4594,11 @@ namespace Recepcion_Bascula
                     cargar_unidades(2);
                     for (int i = 0; i < variedad.Count; i++)
                     {
-                        Column17.Items.Add(variedad[i]);
+                        AgregarSiFalta(Column17.Items, variedad[i]);
                     }
                     for (int i = 0; i < unidades.Count; i++)
                     {
-                        Columna06.Items.Add(unidades[i]);
+                        AgregarSiFalta(Columna06.Items, unidades[i]);
                     }
 
                     DGV1.ReadOnly = true;
@@ -4705,7 +4718,6 @@ namespace Recepcion_Bascula
                     //{
                     //    ranch.Items.Add(ranchos.Items[i]);
                     //}
-                    string rach = "";
                     cmnd1 = thisConnection.CreateCommand();
                     cmnd1.CommandText = "select A.prod_clave, A.lin_clave, B.prod_nombre, A.cantidad, A.envase, A.peso_bruto, A.tara, A.peso_neto, A.id_tabla, " +
                                       "A.tabla, A.num_tarimas, A.caj_tarimas, A.variedad, A.observaciones, a.tipo_prod, A.estatus, A.rch_clave, A.flete from tb_det_recepcion_bascula A, " +
@@ -4717,18 +4729,10 @@ namespace Recepcion_Bascula
 
                         //Column17.Items.Add(reader1.GetValue(12).ToString().Trim());                        
                         rch_clave = reader1.GetValue(16).ToString().Trim();
-                        cmnd11 = thisConnection.CreateCommand();
-                        cmnd11.CommandText = "select rch_nombre, rch_clave from tb_cat_ranchos where rch_clave = '" + reader1.GetValue(16).ToString().Trim() + "' and prov_clave = '" + prov_clave + "'";
-                        reader11 = cmnd11.ExecuteReader();
-                        while (reader11.Read())
-                        {
-                            for (int i = 0; i < ranch.Items.Count; i++)
-                            {
-                                if (ranch.Items[i].ToString().Trim() == reader11.GetValue(0).ToString().Trim())
-                                    rach = reader11.GetValue(1).ToString().Trim() + " - " + ranch.Items[i].ToString().Trim();
-                            }
-                        }
-                        reader11.Dispose();
+                        DataRow drRancho = BuscarRancho(prov_clave, rch_clave);
+                        string rach = drRancho == null ? rch_clave : drRancho["rch_clave"].ToString().Trim() + " - " + drRancho["rch_nombre"].ToString().Trim();
+                        if (rach != "")
+                            AgregarSiFalta(ranch.Items, rach);
                         DGV1.Rows.Add(reader1.GetValue(0).ToString().Trim(), reader1.GetValue(1).ToString().Trim(), reader1.GetValue(2).ToString().Trim(), reader1.GetValue(3).ToString(), reader1.GetValue(4).ToString().Trim(), reader1.GetValue(5).ToString().Trim(), reader1.GetValue(6).ToString().Trim(), reader1.GetValue(7).ToString().Trim(), reader1.GetValue(8).ToString().Trim(), reader1.GetValue(9).ToString().Trim(), reader1.GetValue(10).ToString().Trim(), reader1.GetValue(11).ToString().Trim(), reader1.GetValue(14).ToString().Trim(), reader1.GetValue(12).ToString().Trim(), "", reader1.GetValue(13).ToString().Trim(), reader1.GetValue(3).ToString().Trim(), reader1.GetValue(17).ToString().Trim(), prov_clave, rach, reader1.GetValue(15).ToString().Trim());
                     }
                     reader1.Dispose();
