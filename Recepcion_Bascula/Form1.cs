@@ -367,6 +367,7 @@ namespace Recepcion_Bascula
             // depender de Form1.Designer.cs.
             listBox1.SelectionMode = SelectionMode.MultiExtended;
             ConfigurarMenuContextualListBox1();
+            InicializarCaptura();
 
             // NUEVO: ToolTip explicativo sobre la impresión masiva
             toolTip1.SetToolTip(listBox1,
