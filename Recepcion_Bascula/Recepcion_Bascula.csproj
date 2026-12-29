@@ -74,7 +74,11 @@
     <Compile Include="FrmTicketBascula.Designer.cs">
       <DependentUpon>FrmTicketBascula.cs</DependentUpon>
     </Compile>
+    <Compile Include="CajasPorTarima.cs" />
     <Compile Include="DesglosePesos.cs" />
+    <Compile Include="Form1.Captura.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="FrmDesglosePesos.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
